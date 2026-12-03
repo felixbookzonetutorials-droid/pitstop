@@ -1,0 +1,63 @@
+{
+  "name": "Pit Stop",
+  "short_name": "Pit Stop",
+  "description": "Toilets drivers can actually stop at, with alerts while you drive.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#00703c",
+  "theme_color": "#00703c",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Need a loo",
+      "short_name": "Need a loo",
+      "description": "Best stops near you",
+      "url": "./?go=now",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Drive mode",
+      "short_name": "Drive mode",
+      "description": "Spoken alerts for good stops ahead",
+      "url": "./?go=drive",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Airport pit stops",
+      "short_name": "Airports",
+      "description": "Where to stop near London airports",
+      "url": "./?go=airports",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
+}

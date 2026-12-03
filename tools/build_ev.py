@@ -1,0 +1,49 @@
+"""Build data/ev.json: large public rapid-charging hubs in Great Britain.
+Source: Open Charge Map export (github.com/openchargemap/ocm-export, data/GB + data/referencedata.json).
+Usage: python3 -I tools/build_ev.py <ocm-export-dir> data/stops.json data/ev.json"""
+import json, glob, math, re, sys, collections
+ocm, stops_path, out_path = sys.argv[1:4]
+ref = json.load(open(ocm + '/data/referencedata.json'))
+OP = {o['ID']: o['Title'] for o in ref['Operators']}
+UT = {u['ID']: u['Title'] for u in ref['UsageTypes']}
+stops = json.load(open(stops_path))
+grid = collections.defaultdict(list)
+for s in stops:
+    if s['c'] in ('supermarket', 'services', 'mcd_dt', 'fuel'): grid[(int(s['la'] * 100), int(s['lo'] * 60))].append(s)
+def km(a, b): return math.hypot((a[1] - b[1]) * math.cos(math.radians(a[0])) * 111.32, (a[0] - b[0]) * 110.54)
+def near(la, lo):
+    best = None
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            for s in grid.get((int(la * 100) + i, int(lo * 60) + j), []):
+                d = km((la, lo), (s['la'], s['lo']))
+                if d < 0.2 and (best is None or d < best[0]): best = (d, s)
+    return best[1] if best else None
+OPNAME = lambda t: re.sub(r'\s*\((UK|Tesla-only charging|including non-tesla)\)|\s*Ltd', '', t).replace('GridServe', 'Gridserve').replace('FastNed', 'Fastned').strip()
+out = []; skipped = collections.Counter()
+for f in glob.glob(ocm + '/data/GB/*.json'):
+    d = json.load(open(f))
+    if d.get('StatusTypeID') in (30, 100, 150, 200, 210): skipped['not operational'] += 1; continue
+    op = OP.get(d.get('OperatorID'), '')
+    if 'Tesla-only' in op: skipped['tesla only'] += 1; continue
+    ut = UT.get(d.get('UsageTypeID'), '')
+    if ut.startswith('Private'): skipped['private'] += 1; continue
+    conns = d.get('Connections') or []
+    rapid = sum((c.get('Quantity') or 1) for c in conns if (c.get('PowerKW') or 0) >= 50)
+    maxkw = max([c.get('PowerKW') or 0 for c in conns] or [0])
+    bays = d.get('NumberOfPoints') or 0
+    # a site counts as a hub with 4+ charging bays (or, when bays are not given, 6+ rapid connectors) and at least one 50 kW+ charger
+    if maxkw < 50 or not (bays >= 4 or (not bays and rapid >= 6)): skipped['too small'] += 1; continue
+    a = d['AddressInfo']; la, lo = a['Latitude'], a['Longitude']
+    n = near(la, lo)
+    txt = ' '.join(str(x or '') for x in (d.get('GeneralComments'), a.get('AccessComments'), a.get('Title')))
+    toilet = 'likely' if (n and n['c'] in ('supermarket', 'services', 'mcd_dt')) or re.search(r'toilet|services|electric forecourt', txt, re.I) or 'Gridserve' in OPNAME(op) else 'unknown'
+    out.append({
+        'id': 'ev' + str(d['ID']), 'n': (a.get('Title') or '').strip()[:70], 'op': OPNAME(op) if op and 'Unknown' not in op else '',
+        'la': round(la, 6), 'lo': round(lo, 6), 'a': ', '.join(x for x in (a.get('AddressLine1'), a.get('Town'), a.get('Postcode')) if x),
+        'bays': bays or None, 'rapid': rapid, 'kw': int(maxkw), 'cost': (d.get('UsageCost') or '')[:80], 'acc': ut,
+        'toilet': toilet, 'at': n['n'] if n else '', 'upd': (d.get('DateLastStatusUpdate') or d.get('DateLastVerified') or d.get('DateCreated') or '')[:7]
+    })
+print(len(out), 'hubs', dict(skipped), collections.Counter(h['toilet'] for h in out), file=sys.stderr)
+print(collections.Counter(h['op'] for h in out).most_common(12), file=sys.stderr)
+json.dump(sorted(out, key=lambda h: h['id']), open(out_path, 'w'), separators=(',', ':'), ensure_ascii=False)

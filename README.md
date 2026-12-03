@@ -1,0 +1,98 @@
+# Pit Stop
+
+Toilets drivers can actually stop at. A web app you install on your phone from a link: it shows supermarkets, motorway services, forecourts, McDonald's and public toilets on a full UK street map, and in **Drive mode** it chimes and speaks when a good stop is coming up on your route.
+
+## What's in it
+
+| | |
+|---|---|
+| **🚗 / 🚶 switch** | Driving: stops with easy parking, drive times, Drive-mode alerts and airports. Walking: nearest toilets on foot ranked by walking distance, walking times and walking directions. Remembered on the phone. |
+| **Units** | Miles and feet by default (UK); kilometres and metres as a setting under Filters. |
+| **Nearby stops strip** | In Drive mode, the nearest 3–5 good stops under the top bar, each with an arrow pointing where it is relative to your direction of travel. Tap one for details. |
+| **Opening hours** | Reads OpenStreetMap and council-style hours (`hours.js`): "Open now / Closed now, opens 06:00", closed places sink in lists and never trigger alerts, "Open now" filter. Vague hours are left as unknown. |
+| **Directions** | Google Maps, Waze or Apple Maps (iPhone), chosen under Filters; the alert's Navigate button uses it. |
+| **Share & save** | Share a stop (the link opens straight on it); save favourite stops, listed first when nearby. |
+| **Shortcuts** | Long-press the home-screen icon: Need a loo, Drive mode, Airports (`?go=now|drive|airports`). |
+| **About & privacy** | What stays on the phone, what is sent, data sources and a disclaimer. |
+| **Need a loo** | The best 6 stops near you, ranked by easy parking, free toilets, trusted chains and distance. |
+| **Drive mode** | Follows your GPS, keeps the screen on and alerts you (banner, chime, voice) about stops 200 m to 2 km ahead. It only alerts for places that almost always have toilets: supermarkets, services, public toilets and drive-thrus. Not forecourts. |
+| **Airports** | All six London airports: drop-off charges, the driver waiting area (with driver-confirmed toilet info) and the best nearby stops with free parking. |
+| **Check** | Drivers confirm places near them: ✓ Toilet works / ✗ No toilet / ? Not sure, plus *Add a place* and *Send feedback*. Opens automatically for people arriving from a shared link (`?from=whatsapp`). |
+| **EV charging hubs** | 1,003 public hubs with 4+ bays and 50 kW+ chargers (Open Charge Map, Apr 2026). Toilet shown as confirmed, likely (hub at services or a supermarket) or unknown. Switch on under Filters. |
+| **Filters** | Stop types, plus must-haves: trusted chains, free, easy parking, open 24 h, accessible. Voice on/off and a voice test. |
+| **Test drive** | Replays a real London route with simulated GPS, so you can try the alerts from your sofa. |
+
+## Data (7,538 stops)
+
+- **UK-wide:** ~2,400 large supermarkets (OpenStreetMap, Nov 2026); ~3,500 forecourts from the retailers' official station lists (no prices: they were often out of date); 390 motorway services.
+- **London:** 103 McDonald's (OpenStreetMap, 2024); council toilets, Community Toilet Scheme venues, TfL stations and pubs from the open-source Toilets4London project (2020–2022).
+- **Airports:** 2026 news coverage of drop-off charges, plus first-hand reports from drivers.
+
+Supermarket and forecourt toilets are typical for those places but not checked at each site. Driver reports in `data/reports.json` override the data: `"toilet": false` hides a stop, `"toilet": true` marks it driver-verified.
+
+## Drivers' reports
+
+Reports are queued on each phone and sent to a Google Form whose answers land in a Google Sheet. Set the form in `config.js`:
+
+```js
+reportForm: { action: 'https://docs.google.com/forms/d/e/<FORM_ID>/formResponse', field: 'entry.<NUMBER>' }
+```
+
+Each report is one line of JSON (`type`: `check`, `add` or `feedback`) plus an anonymous random phone id. To apply them, download the sheet as CSV and run:
+
+```
+python3 -I tools/apply_reports.py responses.csv data/reports.json
+```
+
+A place is verified when 2+ different phones say the toilet works, and hidden when 2+ say there is none. Hand-written entries in `reports.json` are always kept. New places and feedback are printed for review.
+
+## Usage numbers
+
+With the daily check-in switched on (default; it can be turned off under About & privacy), each phone sends one anonymous row a day: a random code, the day, rough area (0.1°), platform, installed or not, mode, and counts of features used. No names, contact details or exact locations. Summarise them from the same sheet CSV:
+
+```
+python3 -I tools/usage_report.py responses.csv data/stops.json
+```
+
+## Releasing a change
+
+Bump the `?v=` number on the scripts in `index.html` and the `VERSION` and `?v=` entries in `sw.js` together, so phones never mix old and new files.
+
+## Files
+
+```
+index.html            app screen and styles
+app.js                all app logic (no build step)
+airports.js           airport details
+data/stops.json       the 7,538 stops
+data/demo-routes.json test-drive routes
+data/ev.json          EV charging hubs (tools/build_ev.py)
+data/reports.json     driver reports that override the data
+config.js             where reports are sent
+manifest.webmanifest  makes it installable
+sw.js                 keeps the app working with a weak signal
+icons/                app icons
+```
+
+## Hosting
+
+The app is plain files. Put the folder on any HTTPS host and open the link on your phone. HTTPS is required for GPS.
+
+- **GitHub Pages (free):** create a repository, upload these files, then Settings → Pages → Deploy from branch `main`, folder `/ (root)`. The app appears at `https://<your-username>.github.io/<repo>/`.
+- **Netlify Drop (free):** drag this folder onto https://app.netlify.com/drop.
+
+The map uses OpenFreeMap (free, no API key) and MapLibre GL from unpkg.
+
+## Installing on your phone
+
+- **Android (Chrome):** open the link, then tap the ⤓ button at the top, or menu → *Install app*.
+- **iPhone (Safari):** open the link, tap *Share* → *Add to Home Screen*.
+
+Allow location when asked. Turn on **Drive mode** before you set off so the voice alerts can play.
+
+## Next steps
+
+1. Live database so confirmations show for everyone instantly (today they go through the Google Sheet).
+2. Red-route "no stopping" warnings in London (TfL open data).
+3. More chains UK-wide (McDonald's, Costa, IKEA) and Sainsbury's/Shell forecourts.
+4. Android app with a floating button over the Uber Driver app.
