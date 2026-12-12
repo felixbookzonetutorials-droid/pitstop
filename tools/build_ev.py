@@ -19,7 +19,11 @@ def near(la, lo):
                 d = km((la, lo), (s['la'], s['lo']))
                 if d < 0.2 and (best is None or d < best[0]): best = (d, s)
     return best[1] if best else None
-OPNAME = lambda t: re.sub(r'\s*\((UK|Tesla-only charging|including non-tesla)\)|\s*Ltd', '', t).replace('GridServe', 'Gridserve').replace('FastNed', 'Fastned').strip()
+def OPNAME(t):
+    n = re.sub(r'\s*\((UK|Tesla-only charging|including non-tesla)\)|\s*Ltd', '', t).replace('GridServe', 'Gridserve').replace('FastNed', 'Fastned').strip()
+    if n == 'Electric Highway': n = 'Gridserve Electric Highway'   # Gridserve's motorway services network
+    if 'including non-tesla' in t.lower(): n = 'Tesla (open to all)'
+    return n
 out = []; skipped = collections.Counter()
 for f in glob.glob(ocm + '/data/GB/*.json'):
     d = json.load(open(f))
@@ -30,10 +34,11 @@ for f in glob.glob(ocm + '/data/GB/*.json'):
     if ut.startswith('Private'): skipped['private'] += 1; continue
     conns = d.get('Connections') or []
     rapid = sum((c.get('Quantity') or 1) for c in conns if (c.get('PowerKW') or 0) >= 50)
+    ultra = sum((c.get('Quantity') or 1) for c in conns if (c.get('PowerKW') or 0) >= 150)
     maxkw = max([c.get('PowerKW') or 0 for c in conns] or [0])
     bays = d.get('NumberOfPoints') or 0
-    # a site counts as a hub with 4+ charging bays (or, when bays are not given, 6+ rapid connectors) and at least one 50 kW+ charger
-    if maxkw < 50 or not (bays >= 4 or (not bays and rapid >= 6)): skipped['too small'] += 1; continue
+    # a site counts as a hub with 3+ charging bays (or, when bays are not given, 4+ rapid connectors) and at least one 50 kW+ charger
+    if maxkw < 50 or not (bays >= 3 or (not bays and rapid >= 4)): skipped['too small'] += 1; continue
     a = d['AddressInfo']; la, lo = a['Latitude'], a['Longitude']
     n = near(la, lo)
     txt = ' '.join(str(x or '') for x in (d.get('GeneralComments'), a.get('AccessComments'), a.get('Title')))
@@ -41,7 +46,7 @@ for f in glob.glob(ocm + '/data/GB/*.json'):
     out.append({
         'id': 'ev' + str(d['ID']), 'n': (a.get('Title') or '').strip()[:70], 'op': OPNAME(op) if op and 'Unknown' not in op else '',
         'la': round(la, 6), 'lo': round(lo, 6), 'a': ', '.join(x for x in (a.get('AddressLine1'), a.get('Town'), a.get('Postcode')) if x),
-        'bays': bays or None, 'rapid': rapid, 'kw': int(maxkw), 'cost': (d.get('UsageCost') or '')[:80], 'acc': ut,
+        'bays': bays or None, 'rapid': rapid, 'ultra': ultra, 'kw': int(maxkw), 'cost': (d.get('UsageCost') or '')[:80], 'acc': ut,
         'toilet': toilet, 'at': n['n'] if n else '', 'upd': (d.get('DateLastStatusUpdate') or d.get('DateLastVerified') or d.get('DateCreated') or '')[:7]
     })
 print(len(out), 'hubs', dict(skipped), collections.Counter(h['toilet'] for h in out), file=sys.stderr)

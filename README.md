@@ -14,11 +14,12 @@ Toilets drivers can actually stop at. A web app you install on your phone from a
 | **Share & save** | Share a stop (the link opens straight on it); save favourite stops, listed first when nearby. |
 | **Shortcuts** | Long-press the home-screen icon: Need a loo, Drive mode, Airports (`?go=now|drive|airports`). |
 | **About & privacy** | What stays on the phone, what is sent, data sources and a disclaimer. |
+| **Go buttons** | Every stop in a list has a Go button that opens directions straight away in your chosen navigation app. |
 | **Need a loo** | The best 6 stops near you, ranked by easy parking, free toilets, trusted chains and distance. |
 | **Drive mode** | Follows your GPS, keeps the screen on and alerts you (banner, chime, voice) about stops 200 m to 2 km ahead. It only alerts for places that almost always have toilets: supermarkets, services, public toilets and drive-thrus. Not forecourts. |
 | **Airports** | All six London airports: drop-off charges, the driver waiting area (with driver-confirmed toilet info) and the best nearby stops with free parking. |
 | **Check** | Drivers confirm places near them: ✓ Toilet works / ✗ No toilet / ? Not sure, plus *Add a place* and *Send feedback*. Opens automatically for people arriving from a shared link (`?from=whatsapp`). |
-| **EV charging hubs** | 1,003 public hubs with 4+ bays and 50 kW+ chargers (Open Charge Map, Apr 2026). Toilet shown as confirmed, likely (hub at services or a supermarket) or unknown. Switch on under Filters. |
+| **EV charging hubs** | 1,192 public hubs with 3+ chargers at 50 kW+ (Open Charge Map, Apr 2026), named by network (Gridserve, Gridserve Electric Highway, InstaVolt, Osprey, Ionity, BP Pulse, Tesla open to all…). Turn on *⚡ I drive an electric car* (Filters or the welcome card) for a **⚡ Charge** button: the best hub nearby with one-tap Navigate, a list with Go buttons, speed (50/100/150 kW+) and network filters, the nearest likely toilet for hubs where it is unknown, and hub alerts in Drive mode. |
 | **Filters** | Stop types, plus must-haves: trusted chains, free, easy parking, open 24 h, accessible. Voice on/off and a voice test. |
 | **Test drive** | Replays a real London route with simulated GPS, so you can try the alerts from your sofa. |
 

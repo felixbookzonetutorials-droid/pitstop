@@ -36,6 +36,18 @@
       ]
     },
     {
+      "name": "Charging hubs",
+      "short_name": "Charge",
+      "description": "Nearest big EV charging hubs",
+      "url": "./?go=charge",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "Drive mode",
       "short_name": "Drive mode",
       "description": "Spoken alerts for good stops ahead",

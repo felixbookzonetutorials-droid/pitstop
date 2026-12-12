@@ -46,6 +46,10 @@ const S = {
 const fb = store.get('ps-feedback', {});
 S.imp = store.get('ps-units', 'imp') !== 'metric';
 S.nav = store.get('ps-nav', 'google');
+// electric-car drivers: charging hubs on the map, a Charge list, and hub alerts in Drive mode
+S.ev = store.get('ps-ev', false); S.evMin = store.get('ps-evkw', 50); S.evNets = store.get('ps-evnets', []);
+if (S.ev) S.cats.add('ev');
+function evOk(t) { return !t.ev || ((t.ev.kw || 0) >= S.evMin && (!S.evNets.length || S.evNets.includes(t.ev.op))) }
 S.share = store.get('ps-usage', true);
 const favs = store.get('ps-favs', {});
 const APPLE = /iphone|ipad|ipod|macintosh/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
@@ -94,6 +98,7 @@ function walkScore(t) {
 function matches(t) {
   const c = CAT[t.c]; if (!S.cats.has(c.group)) return false;
   if ((t.rep && t.rep.toilet === false) || (fb[t.sid] && fb[t.sid].nt)) return false;
+  if (t.ev && !evOk(t)) return false;
   if (S.needs.has('tc') && !t.tc) return false;
   if (S.needs.has('free') && !isFree(t)) return false;
   if (S.needs.has('parking') && !S.walk && c.ps < 3) return false;
@@ -229,10 +234,10 @@ function scan() {
   const hr = S.heading * Math.PI / 180, fx = Math.sin(hr), fy = Math.cos(hr), kx = Math.cos(S.pos[1] * Math.PI / 180) * 111.32;
   let best = null;
   for (const t of S.T) {
-    if (Math.abs(t.la - S.pos[1]) > 0.03 || !matches(t) || score(t) < 2 || tuOf(t) || isClosed(t)) continue; // no alerts where a toilet is not likely (forecourts, unknown EV hubs) or the place is closed
+    if (Math.abs(t.la - S.pos[1]) > 0.03 || !matches(t) || score(t) < 2 || (tuOf(t) && !(S.ev && t.ev)) || isClosed(t)) continue; // no alerts where a toilet is not likely (forecourts, unknown EV hubs), except hubs for EV drivers, or where the place is closed
     const seen = S.alerted.get(t.id); if (seen && now - seen < 30 * 60000) continue;
     const dx = (t.lo - S.pos[0]) * kx, dy = (t.la - S.pos[1]) * 110.54, a = dx * fx + dy * fy, s = dx * fy - dy * fx;
-    if (a > 0.12 && a < ahead && Math.abs(s) < side) { const sc = score(t) * 2 - a * 2 - Math.abs(s) * 4; if (!best || sc > best.sc) best = { t, a, s, sc } }
+    if (a > 0.12 && a < ahead && Math.abs(s) < side) { const sc = score(t) * 2 + (S.ev && t.ev ? 6 : 0) - a * 2 - Math.abs(s) * 4; if (!best || sc > best.sc) best = { t, a, s, sc } }
   }
   if (best) fire(best);
 }
@@ -252,7 +257,7 @@ function alertWords(b) {
 function showAlert() {
   const b = S.alert, t = b.t, w = alertWords(b);
   $('alArrow').textContent = w.side === 'left' ? '↰' : w.side === 'right' ? '↱' : '↑';
-  $('alBig').textContent = `${w.head}: ${t.n}`;
+  $('alBig').textContent = `${w.head}: ${t.ev ? '⚡ ' : ''}${t.n}`;
   return w;
 }
 function fire(b) {
@@ -261,7 +266,10 @@ function fire(b) {
   $('alSmall').textContent = t.ev ? `⚡ ${t.ev.bays || t.ev.rapid} bays, up to ${t.ev.kw} kW · toilet ${evToilet(t) === 'yes' ? 'confirmed' : 'likely'}` : `${t.tc ? '✓ ' : ''}${c.label} · ${c.park}`;
   $('alGo').href = navUrl(t); $('alert').hidden = false; $('strip').hidden = true; setSel(t);
   // speak at most twice per stop: once now, once as a short reminder when it is alongside
-  count('alert'); chime(); setTimeout(() => say(`Your next pit stop is ${w.spoken} ${w.side === 'ahead' ? 'ahead' : 'on your ' + w.side}: ${t.n}. ${t.ev ? 'EV charging hub.' : c.park + '.'}`), 650);
+  const where = `${w.spoken} ${w.side === 'ahead' ? 'ahead' : 'on your ' + w.side}`;
+  const line = t.ev ? `Charging hub ${where}: ${t.ev.op || t.n}. ${t.ev.bays || t.ev.rapid} chargers, up to ${t.ev.kw} kilowatts. ${({ yes: 'Toilet confirmed.', likely: 'Toilet likely.', unknown: 'Toilet not confirmed.' })[evToilet(t)]}`
+    : `Your next pit stop is ${where}: ${t.n}. ${c.park}.`;
+  count('alert'); chime(); setTimeout(() => say(line), 650);
   clearTimeout(fire.tm); fire.tm = setTimeout(() => { if (S.alert && S.alert.t === t) dismissAlert() }, 4 * 60000);
 }
 // called on every GPS reading: count the distance down, and clear the alert once the stop is behind you
@@ -280,13 +288,13 @@ function updateStrip() {
   const now = Date.now(); if (now - (S.stripT || 0) < 900) return; S.stripT = now;
   const rows = [];
   for (const t of S.T) {
-    if (Math.abs(t.la - S.pos[1]) > 0.03 || !matches(t) || score(t) < 2 || tuOf(t) || isClosed(t)) continue;
+    if (Math.abs(t.la - S.pos[1]) > 0.03 || !matches(t) || score(t) < 2 || (tuOf(t) && !(S.ev && t.ev)) || isClosed(t)) continue;
     const r = rel(t); if (r.d > 3.2 || r.a < -0.08) continue; rows.push({ t, ...r, fav: !!favs[t.sid] });
   }
   rows.sort((x, y) => (x.a < 0) - (y.a < 0) || x.d - y.d);
   const top = []; for (const o of rows) { if (top.some(q => km([q.t.lo, q.t.la], [o.t.lo, o.t.la]) < 0.06)) continue; top.push(o); if (top.length === 5) break }
   if (!top.length) { el.hidden = true; return }
-  el.innerHTML = top.map(o => { const ang = Math.round(Math.atan2(o.s, o.a) * 180 / Math.PI), nm = o.t.ev ? (o.t.ev.op || 'EV hub') : (o.t.br || o.t.n.split(',')[0]);
+  el.innerHTML = top.map(o => { const ang = Math.round(Math.atan2(o.s, o.a) * 180 / Math.PI), nm = o.t.ev ? '⚡ ' + (o.t.ev.op || 'EV hub') : (o.t.br || o.t.n.split(',')[0]);
     return `<button class="chipx" data-id="${o.t.id}"><span class="ar"><span style="display:inline-block;transform:rotate(${ang}deg)">↑</span></span>${o.fav ? '★ ' : ''}${esc(nm.length > 16 ? nm.slice(0, 15).trim() + '…' : nm)}<span class="ds">${distTxt(o.d)}</span></button>` }).join('');
   el.hidden = false; el.querySelectorAll('.chipx').forEach(b => b.onclick = () => openStop(S.byId.get(+b.dataset.id), true));
 }
@@ -332,14 +340,14 @@ setInterval(() => { if (S.awake && !wake) keepAwake() }, 20000);
 const body = $('body');
 function setPanel(name) {
   S.panel = name;
-  for (const [id, n] of [['aApt', 'apt'], ['aFilt', 'filt'], ['aCheck', 'check']]) $(id).setAttribute('aria-pressed', name === n);
+  for (const [id, n] of [['aApt', 'apt'], ['aFilt', 'filt'], ['aCheck', 'check'], ['aCharge', 'charge']]) $(id).setAttribute('aria-pressed', name === n);
   layoutFab();
 }
 function head(title) { return `<div class="h"><h2>${title}</h2><button class="x" data-close aria-label="Close">×</button></div>` }
 function wireClose() { const x = body.querySelector('[data-close]'); if (x) x.onclick = () => { body.innerHTML = ''; setPanel(null); S.sel = null; setSel(null) } }
 function itemHTML(t, d, extra) {
   const c = CAT[t.c];
-  const meta = t.ev ? `⚡ ${t.ev.bays || t.ev.rapid} bays · ${t.ev.kw} kW · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
+  const meta = t.ev ? `⚡ ${t.ev.bays || t.ev.rapid} bays · ${t.ev.kw} kW${t.ev.op ? ' · ' + esc(t.ev.op) : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
     : S.walk ? `${esc(c.label)} · ${['cust', 'mcd'].includes(c.group) ? 'customers' : isFree(t) ? 'free' : 'paid'}${t.w ? ' · ♿' : ''}`
     : `${t.tc ? '✓ ' : ''}${esc(c.label)} · ${c.ps >= 3 ? 'car park' : c.ps ? 'street parking' : 'hard to stop'}`;
   const o = openState(t), ot = o ? `<span class="${o.open ? 'op' : 'cl'}">${openTxt(o)}</span>` : '';
@@ -347,7 +355,13 @@ function itemHTML(t, d, extra) {
 }
 function fillList(el, rows) {
   el.innerHTML = ''; if (!rows.length) { el.innerHTML = '<p class="fine">Nothing nearby matches your filters. Try removing one.</p>'; return }
-  for (const o of rows) { const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : ''); b.onclick = () => openStop(o.t, true); el.appendChild(b) }
+  for (const o of rows) {
+    const row = document.createElement('div'); row.className = 'itemrow';
+    const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : ''); b.onclick = () => openStop(o.t, true);
+    const g = document.createElement('a'); g.className = 'go'; g.href = navUrl(o.t); g.target = '_blank'; g.rel = 'noopener'; g.innerHTML = 'Go<br>↗'; g.setAttribute('aria-label', 'Directions to ' + o.t.n);
+    g.addEventListener('click', () => { count('nav'); rememberVisit(o.t) });
+    row.append(b, g); el.appendChild(row);
+  }
 }
 
 function nearest(c, radius, n) {
@@ -372,8 +386,8 @@ function openStop(t, center) {
     <h3>${esc(t.n)}</h3>
     <dl>
       <dt>${S.pos ? 'From you' : 'Distance'}</dt><dd class="stat">${distTxt(d)} · about ${minsTxt(d)}</dd>
-      ${t.ev ? `<dt>Charging</dt><dd>${t.ev.bays ? t.ev.bays + ' bays · ' : ''}${t.ev.rapid} rapid connectors · up to <span class="stat">${t.ev.kw} kW</span>${t.ev.op ? '<br>' + esc(t.ev.op) : ''}</dd>
-      <dt>Toilet</dt><dd>${evToilet(t) === 'yes' ? '✓ Confirmed by drivers' : evToilet(t) === 'likely' ? 'Likely' + (t.ev.at ? ': hub is at ' + esc(t.ev.at) : ' (services or forecourt site)') : 'Unknown. Been here? Tell us below'}</dd>
+      ${t.ev ? `<dt>Charging</dt><dd>${t.ev.bays ? t.ev.bays + ' bays · ' : ''}${t.ev.rapid} rapid connectors${t.ev.ultra ? ` (${t.ev.ultra} at 150 kW+)` : ''} · up to <span class="stat">${t.ev.kw} kW</span>${t.ev.op ? '<br>' + esc(t.ev.op) : ''}</dd>
+      <dt>Toilet</dt><dd>${evToilet(t) === 'yes' ? '✓ Confirmed by drivers' : evToilet(t) === 'likely' ? 'Likely' + (t.ev.at ? ': hub is at ' + esc(t.ev.at) : ' (services or forecourt site)') : 'Unknown. Been here? Tell us below'}${evToilet(t) === 'unknown' ? nearToilet(t) : ''}</dd>
       ${t.ev.cost ? `<dt>Price</dt><dd>${esc(t.ev.cost)}</dd>` : ''}
       <dt>Access</dt><dd>${esc(t.ev.acc)}</dd>` : `${S.walk ? '' : `<dt>Parking</dt><dd>${esc(c.park)}</dd>`}
       <dt>Cost</dt><dd>${esc(costText(t))}</dd>`}
@@ -392,8 +406,51 @@ function openStop(t, center) {
   body.querySelectorAll('[data-nav]').forEach(a => a.addEventListener('click', () => { count('nav'); rememberVisit(t) }));
   $('favBtn').onclick = () => { if (favs[t.sid]) delete favs[t.sid]; else { favs[t.sid] = 1; count('fav') } store.set('ps-favs', favs); toast(favs[t.sid] ? 'Saved. It will show first in Need a loo when you are nearby' : 'Removed from saved stops'); openStop(t, false) };
   $('shareBtn').onclick = () => shareStop(t);
+  body.querySelectorAll('[data-near]').forEach(a => a.onclick = e => { e.preventDefault(); openStop(S.byId.get(+a.dataset.near), true) });
   wireClose(); count('stop');
   if (center) { S.follow = false; map.easeTo({ center: [t.lo, t.la], zoom: Math.max(map.getZoom(), 15) }) }
+}
+
+// for a hub without a known toilet: the nearest place within a short walk that probably has one
+function nearToilet(h) {
+  let best = null;
+  for (const t of S.T) { if (t.ev || Math.abs(t.la - h.la) > 0.006 || tuOf(t) || isClosed(t) || !CAT[t.c] || CAT[t.c].ps < 1) continue;
+    const d = km([h.lo, h.la], [t.lo, t.la]); if (d < 0.45 && (!best || d < best.d)) best = { t, d } }
+  return best ? `<br><span class="fine">Nearest likely toilet: <a href="#" data-near="${best.t.id}">${esc(best.t.n)}</a>, ${distTxt(best.d)} walk</span>` : '';
+}
+// ---------- ⚡ Charge: the nearest big charging hubs, bigger and faster ones and those with toilets ranked up
+function openCharge() {
+  setPanel('charge'); const c = here();
+  const nets = [...new Set(S.T.filter(t => t.ev && t.ev.op).map(t => t.ev.op))];
+  const byCount = {}; S.T.forEach(t => { if (t.ev && t.ev.op) byCount[t.ev.op] = (byCount[t.ev.op] || 0) + 1 });
+  nets.sort((a, b) => byCount[b] - byCount[a]);
+  const hubs = r => S.T.filter(t => t.ev && matches(t)).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < r)
+    .map(o => { const e = o.t.ev, bonus = Math.min(e.bays || e.rapid, 12) / 12 + (e.ultra ? 0.4 : 0) + ({ yes: 1, likely: 0.5, unknown: 0 })[evToilet(o.t)]; return { ...o, rank: o.d / (1 + bonus) } })
+    .sort((a, b) => a.rank - b.rank).slice(0, 8);
+  let rows = hubs(30); if (!rows.length) rows = hubs(120);
+  body.innerHTML = head(S.pos ? '⚡ Charging hubs near you' : '⚡ Charging hubs near the map centre') + `
+    <div class="chips" id="evKw">${[[50, 'All rapid (50 kW+)'], [100, '100 kW+'], [150, 'Ultra 150 kW+']].map(([k, l]) => `<button class="chip" data-kw="${k}" aria-pressed="${S.evMin === k}">${l}</button>`).join('')}</div>
+    <details class="nets"${S.evNets.length ? ' open' : ''}><summary>Networks: ${S.evNets.length ? esc(S.evNets.join(', ')) : 'all'}</summary><div class="chips">${nets.slice(0, 14).map(n => `<button class="chip" data-net="${esc(n)}" aria-pressed="${S.evNets.includes(n)}">${esc(n)}</button>`).join('')}</div></details>
+    <div id="chBest"></div>
+    <div class="list" id="chList"></div>
+    <p class="fine">Hubs with 3+ chargers at 50 kW or faster, from Open Charge Map (Apr 2026). Live charger availability isn't shown yet: check the network's app before a long detour.</p>`;
+  if (rows.length) {
+    const top = rows[0], e = top.t.ev;
+    $('chBest').innerHTML = `<div class="best"><div><span class="fine">⚡ Best nearby</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${e.bays || e.rapid} chargers · up to ${e.kw} kW · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
+    $('chGo').addEventListener('click', () => { count('nav'); rememberVisit(top.t) });
+    S.sel = top.t; setSel(top.t); S.follow = false; map.easeTo({ center: [top.t.lo, top.t.la], zoom: 13 });
+  }
+  fillList($('chList'), rows.slice(1));
+  if (!rows.length) $('chList').innerHTML = '<p class="fine">No hubs match. Try a lower speed or all networks.</p>';
+  body.querySelectorAll('[data-kw]').forEach(b => b.onclick = () => { S.evMin = +b.dataset.kw; store.set('ps-evkw', S.evMin); refreshStops(); openCharge() });
+  body.querySelectorAll('[data-net]').forEach(b => b.onclick = () => { const n = b.dataset.net; S.evNets = S.evNets.includes(n) ? S.evNets.filter(x => x !== n) : S.evNets.concat(n); store.set('ps-evnets', S.evNets); refreshStops(); openCharge() });
+  wireClose();
+}
+$('aCharge').onclick = () => { if (S.panel === 'charge') { body.innerHTML = ''; setPanel(null) } else { count('charge'); openCharge() } };
+function setEV(on) {
+  S.ev = on; store.set('ps-ev', on); document.body.classList.toggle('ev', on); $('aCharge').hidden = !on;
+  if (on) S.cats.add('ev'); else S.cats.delete('ev');
+  store.set('ps-filters', { c: [...S.cats], n: [...S.needs] }); refreshStops(); layoutFab();
 }
 
 function aptStops(a) {
@@ -432,7 +489,7 @@ $('aApt').onclick = () => { if (S.panel === 'apt') { body.innerHTML = ''; setPan
 
 function openFilters() {
   setPanel('filt');
-  body.innerHTML = head('Filters & settings') + `<div class="chips" id="cats"></div><h2 class="fine" style="text-transform:uppercase;letter-spacing:.08em">Must have</h2><div class="chips" id="needs"></div>
+  body.innerHTML = head('Filters & settings') + `<div class="row"><button class="btn${S.ev ? ' primary' : ''}" id="evBtn" aria-pressed="${S.ev}">⚡ ${S.ev ? 'EV driver: on' : 'I drive an electric car'}</button></div><div class="chips" id="cats"></div><h2 class="fine" style="text-transform:uppercase;letter-spacing:.08em">Must have</h2><div class="chips" id="needs"></div>
     <p class="fine"><span class="stat" id="count"></span> stops match</p>
     <div class="row"><button class="btn" id="voiceBtn" aria-pressed="${S.voice}">${S.voice ? '🔊 Voice on' : '🔇 Voice off'}</button><button class="btn" id="testVoice">Test voice</button><button class="btn" id="unitsBtn">${S.imp ? '📏 Miles &amp; feet' : '📏 Kilometres &amp; metres'}</button><button class="btn" id="awakeBtn" aria-pressed="${S.awake}">${S.awake ? '💡 Screen stays on' : '🌙 Screen can sleep'}</button></div>
     <h2 class="fine" style="text-transform:uppercase;letter-spacing:.08em">Directions open in</h2><div class="chips" id="navs"></div>
@@ -444,6 +501,7 @@ function openFilters() {
   $('count').textContent = S.T.filter(matches).length.toLocaleString('en-GB');
   const nv = $('navs'); for (const a of ['google', 'waze', 'apple'].filter(a => a !== 'apple' || APPLE)) { const b = document.createElement('button'); b.className = 'chip'; b.setAttribute('aria-pressed', S.nav === a); b.textContent = NAVS[a] + (a === 'waze' ? ' (driving)' : ''); b.onclick = () => { S.nav = a; store.set('ps-nav', a); openFilters() }; nv.appendChild(b) }
   $('aboutBtn').onclick = openAbout;
+  $('evBtn').onclick = () => { setEV(!S.ev); toast(S.ev ? 'EV mode on: charging hubs on the map, ⚡ Charge button, hub alerts in Drive mode' : 'EV mode off'); openFilters() };
   $('voiceBtn').onclick = () => { S.voice = !S.voice; store.set('ps-voice', S.voice); unlockAudio(); if (S.voice) say('Voice alerts on.'); openFilters() };
   $('unitsBtn').onclick = () => { S.imp = !S.imp; store.set('ps-units', S.imp ? 'imp' : 'metric'); S.stripT = 0; toast(S.imp ? 'Distances in miles and feet' : 'Distances in kilometres and metres'); openFilters() };
   $('awakeBtn').onclick = () => { S.awake = !S.awake; store.set('ps-awake', S.awake); if (S.awake) keepAwake(); else letSleep(); openFilters() };
@@ -458,7 +516,7 @@ $('aFilt').onclick = () => S.panel === 'filt' ? (body.innerHTML = '', setPanel(n
 // ---------- driver reports: queued on the phone, sent to the Pit Stop Google Form (see config.js)
 const checked = store.get('ps-checked', {});
 let dev = store.get('ps-dev', null); if (!dev) { dev = Math.random().toString(36).slice(2, 10); store.set('ps-dev', dev) }
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 function formCfg() { const f = window.PITSTOP_CONFIG && window.PITSTOP_CONFIG.reportForm; return f && f.action && f.field ? f : null }
 function sendReport(o) { const box = store.get('ps-outbox', []); box.push({ ...o, dev, v: APP_VERSION, ts: new Date().toISOString() }); store.set('ps-outbox', box); flushOutbox() }
 let flushing = false;
@@ -518,9 +576,11 @@ function openWelcome() {
   setPanel('welcome');
   body.innerHTML = head('Welcome') + `<div class="welcome"><b>Welcome to Pit Stop 👋</b><p>Toilets you can actually use near you, whether you're driving or on foot. The coloured dots on the map are places with toilets: tap one for details.</p></div>
     <div class="row wbtns"><button class="btn primary" id="wMap">🗺️ Show me the map</button><button class="btn" id="wCheck">✅ Help check places near me</button></div>
+    <button class="btn" id="wEV">⚡ I drive an electric car: show charging hubs</button>
     <p class="fine">Early version: some places are wrong. Checking the ones you know takes 30 seconds and helps everyone.</p>`;
   $('wMap').onclick = () => { body.innerHTML = ''; setPanel(null); S.follow = true; if (S.pos) map.easeTo({ center: S.pos, zoom: S.walk ? 16 : 14 }) };
   $('wCheck').onclick = () => openCheck(false);
+  $('wEV').onclick = () => { setEV(true); count('charge'); openCharge() };
   wireClose();
 }
 function openAdd() {
@@ -606,6 +666,7 @@ function handleLaunch() {
   const q = new URLSearchParams(location.search), stop = q.get('stop'), go = q.get('go');
   if (stop) { const t = S.T.find(x => x.sid === stop); if (t) { count('opened-share'); setTimeout(() => openStop(t, true), 600); return true } }
   if (go === 'now') { setTimeout(() => { count('now'); openNow() }, 600); return true }
+  if (go === 'charge') { setTimeout(() => { if (!S.ev) setEV(true); count('charge'); openCharge() }, 600); return true }
   if (go === 'airports') { setTimeout(() => { count('apt'); openAirports() }, 600); return true }
   if (go === 'drive') { setTimeout(() => { if (S.walk) setMode(false); if (!S.drive) $('aDrive').click(); toast('Drive mode on. Tap the screen once to turn the voice on') }, 600); return true }
   return false;
@@ -668,6 +729,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 
 // ---------- boot
 startGPS();
+if (S.ev) { document.body.classList.add('ev'); $('aCharge').hidden = false }
 S.voice = store.get('ps-voice', true);
 Promise.all([fetch('data/stops.json').then(r => r.json()), fetch('data/demo-routes.json').then(r => r.json()).catch(() => []), fetch('data/reports.json', { cache: 'no-cache' }).then(r => r.json()).catch(() => []), fetch('data/ev.json').then(r => r.json()).catch(() => [])]).then(([t, routes, reports, ev]) => {
   for (const h of ev) t.push({ c: 'ev', n: h.op && !h.n.toLowerCase().includes(h.op.toLowerCase().split(' ')[0]) ? h.op + ', ' + h.n : h.n, a: h.a, la: h.la, lo: h.lo, ev: h, s: 'Open Charge Map, updated ' + h.upd });

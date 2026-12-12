@@ -61,6 +61,17 @@ button,select{font:inherit;color:inherit;cursor:pointer}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 body.walking #aDrive,body.walking #aApt{display:none}
 body.walking .actions{grid-template-columns:1.4fr 1fr 1fr}
+body.ev .actions{grid-template-columns:1.15fr repeat(5,minmax(0,1fr))}
+body.ev.walking .actions{grid-template-columns:1.4fr 1fr 1fr}
+body.walking #aCharge{display:none}
+.itemrow{display:flex;gap:6px;align-items:stretch}
+.itemrow .item{flex:1;min-width:0}
+.go{flex:none;width:54px;display:grid;place-items:center;text-align:center;border-radius:12px;background:var(--accent);color:var(--accent-ink);font-weight:800;font-size:13px;line-height:1.1;text-decoration:none}
+.best{display:flex;align-items:center;gap:12px;border:2px solid var(--accent);border-radius:14px;padding:12px}
+.best>div{flex:1;min-width:0}
+.navbig{flex:none;padding:14px 16px;font-size:16px}
+.nets summary{font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;margin:2px 0 6px}
+#wEV{justify-content:center;width:100%}
 @media (max-width:440px){.logo{font-size:0;gap:0;padding:6px}.logo b{font-size:13px}}
 @media (max-width:340px){.seg button{padding:6px 8px;font-size:12px}}
 .iconbtn{background:var(--panel);border:0;border-radius:10px;width:42px;height:42px;box-shadow:var(--shadow);font-size:18px;font-weight:800}
@@ -189,6 +200,7 @@ select{border:1.5px solid var(--line);background:var(--panel);border-radius:10px
   <div class="grab"></div>
   <div class="actions">
     <button class="act now" id="aNow"><span>🚻</span>Need a loo</button>
+    <button class="act" id="aCharge" aria-pressed="false" hidden><span>⚡</span>Charge</button>
     <button class="act" id="aDrive" aria-pressed="false"><span>🚗</span>Drive mode</button>
     <button class="act" id="aApt" aria-pressed="false"><span>✈</span>Airports</button>
     <button class="act" id="aCheck" aria-pressed="false"><span>✅</span>Check</button>
@@ -200,9 +212,9 @@ select{border:1.5px solid var(--line);background:var(--panel);border-radius:10px
 <div class="mapmsg" id="mapmsg" hidden><b>The map didn't load.</b> Your lists, alerts and airports still work. <button class="btn primary" id="mapReload">Reload map</button></div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="config.js?v=16"></script>
-<script src="airports.js?v=16"></script>
-<script src="hours.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="config.js?v=18"></script>
+<script src="airports.js?v=18"></script>
+<script src="hours.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
