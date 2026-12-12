@@ -23,7 +23,16 @@ def OPNAME(t):
     n = re.sub(r'\s*\((UK|Tesla-only charging|including non-tesla)\)|\s*Ltd', '', t).replace('GridServe', 'Gridserve').replace('FastNed', 'Fastned').strip()
     if n == 'Electric Highway': n = 'Gridserve Electric Highway'   # Gridserve's motorway services network
     if 'including non-tesla' in t.lower(): n = 'Tesla (open to all)'
+    n = re.sub(r'^The\s+', '', re.sub(r'\s*\([^)]*\)\s*$', '', n)).replace(' Network', '').strip() if not n.startswith('Tesla') else n
     return n
+def fixtext(x):
+    # some source text was saved with the wrong encoding ("Â£0.80" instead of "£0.80")
+    x = x or ''
+    try:
+        if 'Â' in x or 'â€' in x: x = x.encode('latin-1').decode('utf-8')
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        x = x.replace('Â£', '£').replace('Â', '')
+    return x
 out = []; skipped = collections.Counter()
 for f in glob.glob(ocm + '/data/GB/*.json'):
     d = json.load(open(f))
@@ -44,9 +53,9 @@ for f in glob.glob(ocm + '/data/GB/*.json'):
     txt = ' '.join(str(x or '') for x in (d.get('GeneralComments'), a.get('AccessComments'), a.get('Title')))
     toilet = 'likely' if (n and n['c'] in ('supermarket', 'services', 'mcd_dt')) or re.search(r'toilet|services|electric forecourt', txt, re.I) or 'Gridserve' in OPNAME(op) else 'unknown'
     out.append({
-        'id': 'ev' + str(d['ID']), 'n': (a.get('Title') or '').strip()[:70], 'op': OPNAME(op) if op and 'Unknown' not in op else '',
+        'id': 'ev' + str(d['ID']), 'n': fixtext(a.get('Title')).strip()[:70], 'op': OPNAME(op) if op and 'Unknown' not in op else '',
         'la': round(la, 6), 'lo': round(lo, 6), 'a': ', '.join(x for x in (a.get('AddressLine1'), a.get('Town'), a.get('Postcode')) if x),
-        'bays': bays or None, 'rapid': rapid, 'ultra': ultra, 'kw': int(maxkw), 'cost': (d.get('UsageCost') or '')[:80], 'acc': ut,
+        'bays': bays or None, 'rapid': rapid, 'ultra': ultra, 'kw': int(maxkw), 'cost': fixtext(d.get('UsageCost'))[:80], 'acc': ut,
         'toilet': toilet, 'at': n['n'] if n else '', 'upd': (d.get('DateLastStatusUpdate') or d.get('DateLastVerified') or d.get('DateCreated') or '')[:7]
     })
 print(len(out), 'hubs', dict(skipped), collections.Counter(h['toilet'] for h in out), file=sys.stderr)
