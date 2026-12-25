@@ -75,6 +75,8 @@ function distSpoken(d) {
 
 // ---------- stop helpers
 function evToilet(t) { return t.rep && t.rep.toilet ? 'yes' : t.ev ? t.ev.toilet : '' }
+// "4 chargers", "1 charger"
+const chargers = t => { const n = t.ev.bays || t.ev.rapid || 1; return n + (n === 1 ? ' charger' : ' chargers') };
 function tuOf(t) { if (t.c === 'ev') return evToilet(t) === 'unknown' ? 2 : 0; return CAT[t.c].tu || 0 }
 function reportsFor(t) { return fb[t.sid] || {} }
 function isFree(t) { const f = (t.f || '').toLowerCase(); if (t.c === 'station') return /free/.test(f); if (!f) return true; return /free|^0|none|no charge/.test(f) }
@@ -263,11 +265,11 @@ function showAlert() {
 function fire(b) {
   const t = b.t, c = CAT[t.c]; S.alerted.set(t.id, Date.now()); S.lastAlert = Date.now(); S.alert = { ...b, minD: rel(t).d, firedAt: Date.now() };
   const w = showAlert();
-  $('alSmall').textContent = t.ev ? `⚡ ${t.ev.bays || t.ev.rapid} bays, up to ${t.ev.kw} kW · toilet ${evToilet(t) === 'yes' ? 'confirmed' : 'likely'}` : `${t.tc ? '✓ ' : ''}${c.label} · ${c.park}`;
+  $('alSmall').textContent = t.ev ? `⚡ ${t.ev.mcd ? "McDonald's · " : ''}${chargers(t)}, up to ${t.ev.kw} kW · toilet ${evToilet(t) === 'yes' ? 'confirmed' : 'likely'}` : `${t.tc ? '✓ ' : ''}${c.label} · ${c.park}`;
   $('alGo').href = navUrl(t); $('alert').hidden = false; $('strip').hidden = true; setSel(t);
   // speak at most twice per stop: once now, once as a short reminder when it is alongside
   const where = `${w.spoken} ${w.side === 'ahead' ? 'ahead' : 'on your ' + w.side}`;
-  const line = t.ev ? `Charging hub ${where}: ${t.ev.op || t.n}. ${t.ev.bays || t.ev.rapid} chargers, up to ${t.ev.kw} kilowatts. ${({ yes: 'Toilet confirmed.', likely: 'Toilet likely.', unknown: 'Toilet not confirmed.' })[evToilet(t)]}`
+  const line = t.ev ? `Charging hub ${where}: ${t.ev.mcd ? "McDonald's, " : ''}${t.ev.op || t.n}. ${chargers(t)}, up to ${t.ev.kw} kilowatts. ${({ yes: 'Toilet confirmed.', likely: 'Toilet likely.', unknown: 'Toilet not confirmed.' })[evToilet(t)]}`
     : `Your next pit stop is ${where}: ${t.n}. ${c.park}.`;
   count('alert'); chime(); setTimeout(() => say(line), 650);
   clearTimeout(fire.tm); fire.tm = setTimeout(() => { if (S.alert && S.alert.t === t) dismissAlert() }, 4 * 60000);
@@ -294,7 +296,7 @@ function updateStrip() {
   rows.sort((x, y) => (x.a < 0) - (y.a < 0) || x.d - y.d);
   const top = []; for (const o of rows) { if (top.some(q => km([q.t.lo, q.t.la], [o.t.lo, o.t.la]) < 0.06)) continue; top.push(o); if (top.length === 5) break }
   if (!top.length) { el.hidden = true; return }
-  el.innerHTML = top.map(o => { const ang = Math.round(Math.atan2(o.s, o.a) * 180 / Math.PI), nm = o.t.ev ? '⚡ ' + (o.t.ev.op || 'EV hub') : (o.t.br || o.t.n.split(',')[0]);
+  el.innerHTML = top.map(o => { const ang = Math.round(Math.atan2(o.s, o.a) * 180 / Math.PI), nm = o.t.ev ? '⚡ ' + (o.t.ev.mcd ? "McDonald's" : o.t.ev.op || 'EV hub') : (o.t.br || o.t.n.split(',')[0]);
     return `<button class="chipx" data-id="${o.t.id}"><span class="ar"><span style="display:inline-block;transform:rotate(${ang}deg)">↑</span></span>${o.fav ? '★ ' : ''}${esc(nm.length > 16 ? nm.slice(0, 15).trim() + '…' : nm)}<span class="ds">${distTxt(o.d)}</span></button>` }).join('');
   el.hidden = false; el.querySelectorAll('.chipx').forEach(b => b.onclick = () => openStop(S.byId.get(+b.dataset.id), true));
 }
@@ -347,7 +349,7 @@ function head(title) { return `<div class="h"><h2>${title}</h2><button class="x"
 function wireClose() { const x = body.querySelector('[data-close]'); if (x) x.onclick = () => { body.innerHTML = ''; setPanel(null); S.sel = null; setSel(null) } }
 function itemHTML(t, d, extra) {
   const c = CAT[t.c];
-  const meta = t.ev ? `⚡ ${t.ev.bays || t.ev.rapid} bays · ${t.ev.kw} kW${t.ev.op ? ' · ' + esc(t.ev.op) : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
+  const meta = t.ev ? `${t.ev.mcd ? "🍔 McDonald's · " : ''}⚡ ${chargers(t)} · ${t.ev.kw} kW${t.ev.op ? ' · ' + esc(t.ev.op) : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
     : S.walk ? `${esc(c.label)} · ${['cust', 'mcd'].includes(c.group) ? 'customers' : isFree(t) ? 'free' : 'paid'}${t.w ? ' · ♿' : ''}`
     : `${t.tc ? '✓ ' : ''}${esc(c.label)} · ${c.ps >= 3 ? 'car park' : c.ps ? 'street parking' : 'hard to stop'}`;
   const o = openState(t), ot = o ? `<span class="${o.open ? 'op' : 'cl'}">${openTxt(o)}</span>` : '';
@@ -425,22 +427,27 @@ function openCharge() {
   const byCount = {}; S.T.forEach(t => { if (t.ev && t.ev.op) byCount[t.ev.op] = (byCount[t.ev.op] || 0) + 1 });
   nets.sort((a, b) => byCount[b] - byCount[a]);
   const hubs = r => S.T.filter(t => t.ev && matches(t)).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < r)
-    .map(o => { const e = o.t.ev, bonus = Math.min(e.bays || e.rapid, 12) / 12 + (e.ultra ? 0.4 : 0) + ({ yes: 1, likely: 0.5, unknown: 0 })[evToilet(o.t)]; return { ...o, rank: o.d / (1 + bonus) } })
-    .sort((a, b) => a.rank - b.rank).slice(0, 8);
-  let rows = hubs(30); if (!rows.length) rows = hubs(120);
+    .map(o => { const e = o.t.ev, bonus = Math.min(e.bays || e.rapid, 12) / 12 + (e.ultra ? 0.4 : 0) + ({ yes: 1, likely: 0.5, unknown: 0 })[evToilet(o.t)] + (e.mcd ? 0.6 : 0); return { ...o, rank: o.d / (1 + bonus) } })
+    .sort((a, b) => a.rank - b.rank);
+  let all = hubs(30); if (!all.length) all = hubs(120);
+  const rows = all.slice(0, 8);
+  // McDonald's with a charger: food, a toilet and a charge in one stop, so the nearest three have their own place
+  const mcd = all.filter(o => o.t.ev.mcd).sort((a, b) => a.d - b.d).slice(0, 3);
   body.innerHTML = head(S.pos ? '⚡ Charging hubs near you' : '⚡ Charging hubs near the map centre') + `
     <div class="chips" id="evKw">${[[50, 'All rapid (50 kW+)'], [100, '100 kW+'], [150, 'Ultra 150 kW+']].map(([k, l]) => `<button class="chip" data-kw="${k}" aria-pressed="${S.evMin === k}">${l}</button>`).join('')}</div>
     <details class="nets"${S.evNets.length ? ' open' : ''}><summary>Networks: ${S.evNets.length ? esc(S.evNets.join(', ')) : 'all'}</summary><div class="chips">${nets.slice(0, 14).map(n => `<button class="chip" data-net="${esc(n)}" aria-pressed="${S.evNets.includes(n)}">${esc(n)}</button>`).join('')}</div></details>
     <div id="chBest"></div>
-    <div class="list" id="chList"></div>
-    <p class="fine">Hubs with 3+ chargers at 50 kW or faster, from Open Charge Map (Apr 2026). Live charger availability isn't shown yet: check the network's app before a long detour.</p>`;
+    ${mcd.length ? '<p class="fine"><b>🍔 McDonald\'s with a charger</b></p><div class="list" id="chMcd"></div>' : ''}
+    <p class="fine"><b>⚡ More charging hubs</b></p><div class="list" id="chList"></div>
+    <p class="fine">Hubs with 3 or more chargers at 50 kW or faster, plus McDonald's with one or two, from Open Charge Map (Apr 2026). Live charger availability isn't shown yet: check the network's app before a long detour.</p>`;
   if (rows.length) {
     const top = rows[0], e = top.t.ev;
-    $('chBest').innerHTML = `<div class="best"><div><span class="fine">⚡ Best nearby</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${e.bays || e.rapid} chargers · up to ${e.kw} kW · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
+    $('chBest').innerHTML = `<div class="best"><div><span class="fine">⚡ Best nearby</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${chargers(top.t)} · up to ${e.kw} kW · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
     $('chGo').addEventListener('click', () => { count('nav'); rememberVisit(top.t) });
     S.sel = top.t; setSel(top.t); S.follow = false; map.easeTo({ center: [top.t.lo, top.t.la], zoom: 13 });
   }
-  fillList($('chList'), rows.slice(1));
+  if (mcd.length) fillList($('chMcd'), mcd);
+  fillList($('chList'), rows.slice(1).filter(o => !mcd.includes(o)));
   if (!rows.length) $('chList').innerHTML = '<p class="fine">No hubs match. Try a lower speed or all networks.</p>';
   body.querySelectorAll('[data-kw]').forEach(b => b.onclick = () => { S.evMin = +b.dataset.kw; store.set('ps-evkw', S.evMin); refreshStops(); openCharge() });
   body.querySelectorAll('[data-net]').forEach(b => b.onclick = () => { const n = b.dataset.net; S.evNets = S.evNets.includes(n) ? S.evNets.filter(x => x !== n) : S.evNets.concat(n); store.set('ps-evnets', S.evNets); refreshStops(); openCharge() });
@@ -639,7 +646,7 @@ function openAbout() {
     <p><b>Pit Stop</b> finds toilets you can actually use: supermarkets, motorway services, airports, EV charging hubs, public toilets and more. It's free, with no sign-up. <i>A Felixbookzone Innovations project.</i></p>
     <p class="fine"><b>Please check before you rely on it.</b> Places, opening hours and facilities change, and some listings are out of date. Look for signs, park legally and follow the Highway Code. Never use your phone while driving: use voice alerts and a phone mount.</p>
     <h4>What stays on your phone</h4><p class="fine">Your location, filters, saved stops and settings. Your location is never sent anywhere.</p>
-    <h4>What is sent</h4><p class="fine">Only what you choose to send (toilet checks, new places, feedback), and, if switched on below, one anonymous check-in a day: a random code for this phone, the date, Drive or Walk mode, whether the app is installed, how many times features were used, and a rough area (about 7 miles across). No names, numbers, emails or exact locations.</p>
+    <h4>What is sent</h4><p class="fine">If you turn on 🎤 voice control, your browser's speech service may send what it hears to the browser's maker. Otherwise: Only what you choose to send (toilet checks, new places, feedback), and, if switched on below, one anonymous check-in a day: a random code for this phone, the date, Drive or Walk mode, whether the app is installed, how many times features were used, and a rough area (about 7 miles across). No names, numbers, emails or exact locations.</p>
     <div class="row"><button class="btn" id="usageBtn" aria-pressed="${S.share}">${S.share ? '✓ Anonymous usage counts on' : 'Anonymous usage counts off'}</button></div>
     <h4>Data sources</h4><p class="fine">Map © OpenFreeMap and OpenStreetMap contributors. Places from OpenStreetMap (ODbL), retailers' station lists, Open Charge Map (EV hubs), Ordnance Survey (Crown copyright), the Toilets4London project and drivers' reports.</p>
     <p class="fine">Version ${APP_VERSION}</p></div>`;
@@ -672,6 +679,54 @@ function handleLaunch() {
   return false;
 }
 document.addEventListener('pointerdown', () => unlockAudio(), { once: true, passive: true });
+
+// ---------- voice control: "Pit Stop, nearest toilet" (or charger, McDonald's, fuel, supermarket), then "take me there"
+// While it is listening all the time it answers only after "pit stop"; "take me there", "next one" and "stop" follow an answer.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let ear = null, hearing = false, found = [], foundAt = 0;
+const WANTS = [
+  [/mc ?donald|drive ?thr/, "McDonald's", t => CAT[t.c].group === 'mcd' || (t.ev && t.ev.mcd)],
+  [/charg|electric/, 'charging hub', t => t.ev && evOk(t)],
+  [/petrol|fuel|diesel|garage/, 'fuel station', t => t.c === 'fuel'],
+  [/supermarket|shop|tesco|asda|sainsbury|morrison/, 'supermarket', t => t.c === 'supermarket'],
+  [/services/, 'services', t => t.c === 'services'],
+  [/toilet|loo|bathroom|washroom|restroom|\bstop\b|\bwc\b/, 'toilet', t => !t.ev && !tuOf(t) && (S.walk || CAT[t.c].ps >= 3 || t.c === 'public')]
+];
+function tellFound() {
+  const o = found[0]; if (!o) { say("That's all I can find nearby.", true); return }
+  const t = o.t; openStop(t, true);
+  const r = S.heading != null && S.speed > 2 ? rel(t) : null;
+  const where = !r ? '' : r.a < -0.05 ? ', behind you' : Math.abs(r.s) < 0.1 ? ', ahead' : r.s > 0 ? ', to your right' : ', to your left';
+  const st = openState(t);
+  say(`${t.n}, ${distSpoken(o.d)} away${where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev ? '' : 'I don\'t know its hours. '}Say take me there, or next one.`, true);
+}
+function heard(raw) {
+  let q = ' ' + raw.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ') + ' ';
+  const woke = / (pit ?stop|pitstop|pit stops) /.test(q); q = q.replace(/ (pit ?stop|pit stops) /, ' ');
+  const following = found.length && Date.now() - foundAt < 60000;
+  if (following && /take me|navigate|let'?s go|directions/.test(q)) { const t = found[0].t; count('nav'); rememberVisit(t); say('Opening directions.', true); setTimeout(() => { location.href = navUrl(t) }, 900); return true }
+  if (following && /next|another|different/.test(q)) { found.shift(); foundAt = Date.now(); tellFound(); return true }
+  if (!woke) return false;
+  if (/ (quiet|mute|cancel|never mind) /.test(q)) { found = []; try { speechSynthesis.cancel() } catch (e) {} return true }
+  const w = WANTS.find(x => x[0].test(q)); if (!w) { say('Try: Pit Stop, nearest toilet. Or charger, McDonald\'s, or fuel.', true); return true }
+  if (!S.pos) { say('Still finding where you are.', true); return true }
+  const list = r => S.T.filter(t => w[2](t) && !isClosed(t) && !(t.rep && t.rep.toilet === false) && !(fb[t.sid] && fb[t.sid].nt)).map(t => ({ t, d: km(S.pos, [t.lo, t.la]) })).filter(o => o.d < r)
+    .map(o => ({ ...o, rank: o.d / (w[1] === 'toilet' ? 1 + (S.walk ? walkScore(o.t) * 0.25 : score(o.t) * 0.5) : 1) })).sort((a, b) => a.rank - b.rank).slice(0, 5);
+  found = list(8); if (!found.length) found = list(60); foundAt = Date.now(); count('voice');
+  if (!found.length) { say(`I can't find a ${w[1]} near you.`, true); return true }
+  tellFound(); foundAt = Date.now(); return true;
+}
+function listen() {
+  if (!hearing || ear || document.visibilityState !== 'visible') return;
+  if ('speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending)) { setTimeout(listen, 400); return } // it must not hear itself
+  const r = ear = new SR(); r.lang = 'en-GB'; r.continuous = false; r.interimResults = false; r.maxAlternatives = 3;
+  r.onresult = e => { for (const x of e.results[e.results.length - 1]) if (heard(x.transcript)) break };
+  r.onerror = e => { if (/not-allowed|audio-capture/.test(e.error)) { setHear(false); toast('Voice control needs the microphone: allow it for this page, then try again') } };
+  r.onend = () => { ear = null; setTimeout(listen, 500) };
+  try { r.start() } catch (e) { ear = null }
+}
+function setHear(on) { hearing = on; const b = $('hear'); b.setAttribute('aria-pressed', on); b.style.background = on ? '#00703c' : ''; b.title = on ? 'Voice control on' : 'Voice control off'; if (on) listen(); else if (ear) { try { ear.abort() } catch (e) {} } }
+if (SR) { $('hear').hidden = false; $('hear').onclick = () => { unlockAudio(); setHear(!hearing); toast(hearing ? 'Listening. Say "Pit Stop, nearest toilet", or charger, McDonald\'s, fuel' : 'Voice control off') }; document.addEventListener('visibilitychange', listen) }
 
 // ---------- driving / walking switch
 function applyMode(announce) {
