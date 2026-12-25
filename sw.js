@@ -1,7 +1,7 @@
 // Pit Stop service worker: keeps the app and its stop list available with a poor signal.
 // Map tiles are not cached here (they come from OpenFreeMap).
-const VERSION = 'pitstop-v21';
-const SHELL = ['./', 'index.html', 'app.js?v=21', 'config.js?v=21', 'airports.js?v=21', 'hours.js?v=21', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'data/stops.json', 'data/demo-routes.json', 'data/reports.json', 'data/ev.json', 'nosleep.mp4'];
+const VERSION = 'pitstop-v22';
+const SHELL = ['./', 'index.html', 'app.js?v=22', 'config.js?v=22', 'airports.js?v=22', 'hours.js?v=22', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'data/stops.json', 'data/demo-routes.json', 'data/reports.json', 'data/ev.json', 'nosleep.mp4'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

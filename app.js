@@ -319,6 +319,8 @@ function pickVoice() { try { const vs = speechSynthesis.getVoices(); audio.voice
 if ('speechSynthesis' in window) { pickVoice(); try { speechSynthesis.onvoiceschanged = pickVoice } catch (e) {} }
 function say(text, force) {
   if ((!S.voice && !force) || !('speechSynthesis' in window)) return;
+  if (ear) { try { ear.abort() } catch (e) {} } // the microphone must not hear the app ("your next pit stop" would wake it)
+  audio.saidAt = Date.now();
   try { const go = () => { const u = new SpeechSynthesisUtterance(text); u.lang = 'en-GB'; if (audio.voice) u.voice = audio.voice; speechSynthesis.resume(); speechSynthesis.speak(u) };
     if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(go, 120) } else go() } catch (e) {}
 }
@@ -734,7 +736,7 @@ function heard(raw) {
 }
 function listen() {
   if (!hearing || ear || document.visibilityState !== 'visible') return;
-  if ('speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending)) { setTimeout(listen, 400); return } // it must not hear itself
+  if ('speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending) && Date.now() - (audio.saidAt || 0) < 20000) { setTimeout(listen, 400); return } // it must not hear itself
   const r = ear = new SR(); r.lang = 'en-GB'; r.continuous = false; r.interimResults = false; r.maxAlternatives = 3;
   r.onresult = e => { for (const x of e.results[e.results.length - 1]) if (heard(x.transcript)) break };
   r.onerror = e => { if (/not-allowed|audio-capture/.test(e.error)) { setHear(false); toast('Voice control needs the microphone: allow it for this page, then try again') } };
