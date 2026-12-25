@@ -49,7 +49,12 @@ S.nav = store.get('ps-nav', 'google');
 // electric-car drivers: charging hubs on the map, a Charge list, and hub alerts in Drive mode
 S.ev = store.get('ps-ev', false); S.evMin = store.get('ps-evkw', 50); S.evNets = store.get('ps-evnets', []);
 if (S.ev) S.cats.add('ev');
-function evOk(t) { return !t.ev || ((t.ev.kw || 0) >= S.evMin && (!S.evNets.length || S.evNets.includes(t.ev.op))) }
+// your car: Tesla-only sites are offered to Tesla drivers alone; other makes can also leave out every Tesla site
+S.car = store.get('ps-car', 'other'); S.noTesla = store.get('ps-notesla', false); S.tapp = store.get('ps-teslaapp', false);
+const needsApp = t => S.car !== 'tesla' && !S.tapp && teslaOf(t) === 'app';
+const teslaOf = t => t.ev && t.ev.tesla ? (((typeof fb === 'object' && fb[t.sid]) || {}).to || (t.rep && t.rep.teslaOnly) ? 'only' : t.ev.tesla) : '';
+const TESLA = { only: '⛔ Teslas only', app: '⚠️ Tesla site: other cars need the Tesla app', card: '✓ Tesla site, any car, pay by card' };
+function evOk(t) { return !t.ev || ((S.car === 'tesla' || (teslaOf(t) !== 'only' && !(S.noTesla && teslaOf(t)))) && ((t.ev.kw || 0) >= S.evMin && (!S.evNets.length || S.evNets.includes(t.ev.op)))) }
 S.share = store.get('ps-usage', true);
 const favs = store.get('ps-favs', {});
 const APPLE = /iphone|ipad|ipod|macintosh/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent);
@@ -269,7 +274,7 @@ function fire(b) {
   $('alGo').href = navUrl(t); $('alert').hidden = false; $('strip').hidden = true; setSel(t);
   // speak at most twice per stop: once now, once as a short reminder when it is alongside
   const where = `${w.spoken} ${w.side === 'ahead' ? 'ahead' : 'on your ' + w.side}`;
-  const line = t.ev ? `Charging hub ${where}: ${t.ev.mcd ? "McDonald's, " : ''}${t.ev.op || t.n}. ${chargers(t)}, up to ${t.ev.kw} kilowatts. ${({ yes: 'Toilet confirmed.', likely: 'Toilet likely.', unknown: 'Toilet not confirmed.' })[evToilet(t)]}`
+  const line = t.ev ? `Charging hub ${where}: ${t.ev.mcd ? "McDonald's, " : ''}${t.ev.op || t.n}. ${chargers(t)}, up to ${t.ev.kw} kilowatts. ${needsApp(t) ? 'You need the Tesla app here. ' : ''}${({ yes: 'Toilet confirmed.', likely: 'Toilet likely.', unknown: 'Toilet not confirmed.' })[evToilet(t)]}`
     : `Your next pit stop is ${where}: ${t.n}. ${c.park}.`;
   count('alert'); chime(); setTimeout(() => say(line), 650);
   clearTimeout(fire.tm); fire.tm = setTimeout(() => { if (S.alert && S.alert.t === t) dismissAlert() }, 4 * 60000);
@@ -349,7 +354,7 @@ function head(title) { return `<div class="h"><h2>${title}</h2><button class="x"
 function wireClose() { const x = body.querySelector('[data-close]'); if (x) x.onclick = () => { body.innerHTML = ''; setPanel(null); S.sel = null; setSel(null) } }
 function itemHTML(t, d, extra) {
   const c = CAT[t.c];
-  const meta = t.ev ? `${t.ev.mcd ? "🍔 McDonald's · " : ''}⚡ ${chargers(t)} · ${t.ev.kw} kW${t.ev.op ? ' · ' + esc(t.ev.op) : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
+  const meta = t.ev ? `${t.ev.mcd ? "🍔 McDonald's · " : ''}⚡ ${chargers(t)} · ${t.ev.kw} kW${teslaOf(t) ? ' · <b>' + TESLA[teslaOf(t)] + '</b>' : t.ev.op ? ' · ' + esc(t.ev.op) : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
     : S.walk ? `${esc(c.label)} · ${['cust', 'mcd'].includes(c.group) ? 'customers' : isFree(t) ? 'free' : 'paid'}${t.w ? ' · ♿' : ''}`
     : `${t.tc ? '✓ ' : ''}${esc(c.label)} · ${c.ps >= 3 ? 'car park' : c.ps ? 'street parking' : 'hard to stop'}`;
   const o = openState(t), ot = o ? `<span class="${o.open ? 'op' : 'cl'}">${openTxt(o)}</span>` : '';
@@ -389,6 +394,7 @@ function openStop(t, center) {
     <dl>
       <dt>${S.pos ? 'From you' : 'Distance'}</dt><dd class="stat">${distTxt(d)} · about ${minsTxt(d)}</dd>
       ${t.ev ? `<dt>Charging</dt><dd>${t.ev.bays ? t.ev.bays + ' bays · ' : ''}${t.ev.rapid} rapid connectors${t.ev.ultra ? ` (${t.ev.ultra} at 150 kW+)` : ''} · up to <span class="stat">${t.ev.kw} kW</span>${t.ev.op ? '<br>' + esc(t.ev.op) : ''}</dd>
+      ${teslaOf(t) ? `<dt>Which cars</dt><dd><b>${TESLA[teslaOf(t)]}</b>${teslaOf(t) === 'app' ? '. Set up the app before you go, and check there that this site takes your car.' : ''}${teslaOf(t) === 'only' ? '' : '<br><button class="btn" id="onlyTes">It’s Teslas only here</button>'}</dd>` : ''}
       <dt>Toilet</dt><dd>${evToilet(t) === 'yes' ? '✓ Confirmed by drivers' : evToilet(t) === 'likely' ? 'Likely' + (t.ev.at ? ': hub is at ' + esc(t.ev.at) : ' (services or forecourt site)') : 'Unknown. Been here? Tell us below'}${evToilet(t) === 'unknown' ? nearToilet(t) : ''}</dd>
       ${t.ev.cost ? `<dt>Price</dt><dd>${esc(t.ev.cost)}</dd>` : ''}
       <dt>Access</dt><dd>${esc(t.ev.acc)}</dd>` : `${S.walk ? '' : `<dt>Parking</dt><dd>${esc(c.park)}</dd>`}
@@ -408,6 +414,10 @@ function openStop(t, center) {
   body.querySelectorAll('[data-nav]').forEach(a => a.addEventListener('click', () => { count('nav'); rememberVisit(t) }));
   $('favBtn').onclick = () => { if (favs[t.sid]) delete favs[t.sid]; else { favs[t.sid] = 1; count('fav') } store.set('ps-favs', favs); toast(favs[t.sid] ? 'Saved. It will show first in Need a loo when you are nearby' : 'Removed from saved stops'); openStop(t, false) };
   $('shareBtn').onclick = () => shareStop(t);
+  if ($('onlyTes')) $('onlyTes').onclick = () => {
+    fb[t.sid] = { ...(fb[t.sid] || {}), to: 1 }; store.set('ps-feedback', fb); refreshStops();
+    sendReport({ type: 'feedback', text: `TESLA ONLY: ${t.n} (${t.sid})` }); toast('Thanks. Marked Teslas only, and it won’t be suggested to you again'); openStop(t, false);
+  };
   body.querySelectorAll('[data-near]').forEach(a => a.onclick = e => { e.preventDefault(); openStop(S.byId.get(+a.dataset.near), true) });
   wireClose(); count('stop');
   if (center) { S.follow = false; map.easeTo({ center: [t.lo, t.la], zoom: Math.max(map.getZoom(), 15) }) }
@@ -427,13 +437,16 @@ function openCharge() {
   const byCount = {}; S.T.forEach(t => { if (t.ev && t.ev.op) byCount[t.ev.op] = (byCount[t.ev.op] || 0) + 1 });
   nets.sort((a, b) => byCount[b] - byCount[a]);
   const hubs = r => S.T.filter(t => t.ev && matches(t)).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < r)
-    .map(o => { const e = o.t.ev, bonus = Math.min(e.bays || e.rapid, 12) / 12 + (e.ultra ? 0.4 : 0) + ({ yes: 1, likely: 0.5, unknown: 0 })[evToilet(o.t)] + (e.mcd ? 0.6 : 0); return { ...o, rank: o.d / (1 + bonus) } })
+    .map(o => { const e = o.t.ev, bonus = Math.min(e.bays || e.rapid, 12) / 12 + (e.ultra ? 0.4 : 0) + ({ yes: 1, likely: 0.5, unknown: 0 })[evToilet(o.t)] + (e.mcd ? 0.6 : 0) - (needsApp(o.t) ? 0.8 : 0); return { ...o, rank: o.d / Math.max(0.3, 1 + bonus) } })
     .sort((a, b) => a.rank - b.rank);
   let all = hubs(30); if (!all.length) all = hubs(120);
   const rows = all.slice(0, 8);
+  // the one big suggestion is never a site that a car like yours may not be able to use
+  if (S.car !== 'tesla') { const i = rows.findIndex(o => !needsApp(o.t)); if (i > 0) rows.unshift(...rows.splice(i, 1)) }
   // McDonald's with a charger: food, a toilet and a charge in one stop, so the nearest three have their own place
   const mcd = all.filter(o => o.t.ev.mcd).sort((a, b) => a.d - b.d).slice(0, 3);
   body.innerHTML = head(S.pos ? '⚡ Charging hubs near you' : '⚡ Charging hubs near the map centre') + `
+    <div class="chips" id="evCar"><button class="chip" data-car="other" aria-pressed="${S.car !== 'tesla'}">My car: not a Tesla</button><button class="chip" data-car="tesla" aria-pressed="${S.car === 'tesla'}">Tesla</button>${S.car === 'tesla' ? '' : `<button class="chip" id="noTes" aria-pressed="${S.noTesla}">Hide all Tesla sites</button><button class="chip" id="tApp" aria-pressed="${S.tapp}">I have the Tesla app</button>`}</div>
     <div class="chips" id="evKw">${[[50, 'All rapid (50 kW+)'], [100, '100 kW+'], [150, 'Ultra 150 kW+']].map(([k, l]) => `<button class="chip" data-kw="${k}" aria-pressed="${S.evMin === k}">${l}</button>`).join('')}</div>
     <details class="nets"${S.evNets.length ? ' open' : ''}><summary>Networks: ${S.evNets.length ? esc(S.evNets.join(', ')) : 'all'}</summary><div class="chips">${nets.slice(0, 14).map(n => `<button class="chip" data-net="${esc(n)}" aria-pressed="${S.evNets.includes(n)}">${esc(n)}</button>`).join('')}</div></details>
     <div id="chBest"></div>
@@ -442,13 +455,16 @@ function openCharge() {
     <p class="fine">Hubs with 3 or more chargers at 50 kW or faster, plus McDonald's with one or two, from Open Charge Map (Apr 2026). Live charger availability isn't shown yet: check the network's app before a long detour.</p>`;
   if (rows.length) {
     const top = rows[0], e = top.t.ev;
-    $('chBest').innerHTML = `<div class="best"><div><span class="fine">⚡ Best nearby</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${chargers(top.t)} · up to ${e.kw} kW · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
+    $('chBest').innerHTML = `<div class="best"><div><span class="fine">⚡ Best nearby</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${chargers(top.t)} · up to ${e.kw} kW${teslaOf(top.t) ? ' · ' + TESLA[teslaOf(top.t)] : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
     $('chGo').addEventListener('click', () => { count('nav'); rememberVisit(top.t) });
     S.sel = top.t; setSel(top.t); S.follow = false; map.easeTo({ center: [top.t.lo, top.t.la], zoom: 13 });
   }
   if (mcd.length) fillList($('chMcd'), mcd);
   fillList($('chList'), rows.slice(1).filter(o => !mcd.includes(o)));
   if (!rows.length) $('chList').innerHTML = '<p class="fine">No hubs match. Try a lower speed or all networks.</p>';
+  body.querySelectorAll('[data-car]').forEach(b => b.onclick = () => { S.car = b.dataset.car; store.set('ps-car', S.car); refreshStops(); openCharge() });
+  if ($('tApp')) $('tApp').onclick = () => { S.tapp = !S.tapp; store.set('ps-teslaapp', S.tapp); openCharge() };
+  if ($('noTes')) $('noTes').onclick = () => { S.noTesla = !S.noTesla; store.set('ps-notesla', S.noTesla); refreshStops(); openCharge() };
   body.querySelectorAll('[data-kw]').forEach(b => b.onclick = () => { S.evMin = +b.dataset.kw; store.set('ps-evkw', S.evMin); refreshStops(); openCharge() });
   body.querySelectorAll('[data-net]').forEach(b => b.onclick = () => { const n = b.dataset.net; S.evNets = S.evNets.includes(n) ? S.evNets.filter(x => x !== n) : S.evNets.concat(n); store.set('ps-evnets', S.evNets); refreshStops(); openCharge() });
   wireClose();
@@ -698,7 +714,7 @@ function tellFound() {
   const r = S.heading != null && S.speed > 2 ? rel(t) : null;
   const where = !r ? '' : r.a < -0.05 ? ', behind you' : Math.abs(r.s) < 0.1 ? ', ahead' : r.s > 0 ? ', to your right' : ', to your left';
   const st = openState(t);
-  say(`${t.n}, ${distSpoken(o.d)} away${where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev ? '' : 'I don\'t know its hours. '}Say take me there, or next one.`, true);
+  say(`${t.n}, ${distSpoken(o.d)} away${where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` + (needsApp(t) ? 'It is a Tesla site, so you need the Tesla app. ' : '') : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev ? '' : 'I don\'t know its hours. '}Say take me there, or next one.`, true);
 }
 function heard(raw) {
   let q = ' ' + raw.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ') + ' ';
@@ -711,7 +727,7 @@ function heard(raw) {
   const w = WANTS.find(x => x[0].test(q)); if (!w) { say('Try: Pit Stop, nearest toilet. Or charger, McDonald\'s, or fuel.', true); return true }
   if (!S.pos) { say('Still finding where you are.', true); return true }
   const list = r => S.T.filter(t => w[2](t) && !isClosed(t) && !(t.rep && t.rep.toilet === false) && !(fb[t.sid] && fb[t.sid].nt)).map(t => ({ t, d: km(S.pos, [t.lo, t.la]) })).filter(o => o.d < r)
-    .map(o => ({ ...o, rank: o.d / (w[1] === 'toilet' ? 1 + (S.walk ? walkScore(o.t) * 0.25 : score(o.t) * 0.5) : 1) })).sort((a, b) => a.rank - b.rank).slice(0, 5);
+    .map(o => ({ ...o, rank: o.d * (needsApp(o.t) ? 3 : 1) / (w[1] === 'toilet' ? 1 + (S.walk ? walkScore(o.t) * 0.25 : score(o.t) * 0.5) : 1) })).sort((a, b) => a.rank - b.rank).slice(0, 5);
   found = list(8); if (!found.length) found = list(60); foundAt = Date.now(); count('voice');
   if (!found.length) { say(`I can't find a ${w[1]} near you.`, true); return true }
   tellFound(); foundAt = Date.now(); return true;
