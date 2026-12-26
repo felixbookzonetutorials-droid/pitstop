@@ -27,6 +27,7 @@ def OPNAME(t):
     n = re.sub(r'\s*\((UK|Tesla-only charging|including non-tesla)\)|\s*Ltd', '', t).replace('GridServe', 'Gridserve').replace('FastNed', 'Fastned').strip()
     if n == 'Electric Highway': n = 'Gridserve Electric Highway'   # Gridserve's motorway services network
     if 'including non-tesla' in t.lower(): n = 'Tesla (open to all)'
+    if 'Tesla-only' in t: n = 'Tesla (Teslas only)'
     n = re.sub(r'^The\s+', '', re.sub(r'\s*\([^)]*\)\s*$', '', n)).replace(' Network', '').strip() if not n.startswith('Tesla') else n
     return n
 def fixtext(x):
@@ -43,7 +44,6 @@ for f in glob.glob(ocm + '/data/GB/*.json'):
     d = json.load(open(f))
     if d.get('StatusTypeID') in (30, 100, 150, 200, 210): skipped['not operational'] += 1; continue
     op = OP.get(d.get('OperatorID'), '')
-    if 'Tesla-only' in op: skipped['tesla only'] += 1; continue
     ut = UT.get(d.get('UsageTypeID'), '')
     if ut.startswith('Private'): skipped['private'] += 1; continue
     conns = d.get('Connections') or []
@@ -66,12 +66,17 @@ for f in glob.glob(ocm + '/data/GB/*.json'):
         'toilet': toilet, 'at': n['n'] if n else "McDonald's" if mcd else '', 'upd': (d.get('DateLastStatusUpdate') or d.get('DateLastVerified') or d.get('DateCreated') or '')[:7]
     })
     if mcd: out[-1]['mcd'] = 1
+    # who can use a Tesla site: 'only' = Teslas only; 'card' = any car, with a card terminal; 'app' = listed as open to
+    # any car, but other makes have to start it in the Tesla app
+    if 'Tesla-only' in op: out[-1]['tesla'] = 'only'
+    elif 'including non-tesla' in op.lower(): out[-1]['tesla'] = 'card' if 'Pay At Location' in ut or re.search(r'contactless|payment terminal', txt, re.I) else 'app'
 # the same small McDonald's site is sometimes listed twice: keep the newest entry
 drop = set()
 for i, h in enumerate(out):
     for g in out[i + 1:]:
         if h.get('mcd') and g.get('mcd') and km((h['la'], h['lo']), (g['la'], g['lo'])) < 0.1: drop.add((h if ((h['bays'] or 0), h['upd']) < ((g['bays'] or 0), g['upd']) else g)['id'])
 out = [h for h in out if h['id'] not in drop]
+print('tesla', collections.Counter(h.get('tesla') for h in out), file=sys.stderr)
 print(len(out), 'hubs', dict(skipped), collections.Counter(h['toilet'] for h in out), file=sys.stderr)
 print(collections.Counter(h['op'] for h in out).most_common(12), file=sys.stderr)
 json.dump(sorted(out, key=lambda h: h['id']), open(out_path, 'w'), separators=(',', ':'), ensure_ascii=False)
