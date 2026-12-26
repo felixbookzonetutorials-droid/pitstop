@@ -24,6 +24,18 @@
   ],
   "shortcuts": [
     {
+      "name": "Take a break",
+      "short_name": "Break",
+      "description": "Park, toilet and food in one stop",
+      "url": "./?go=break",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "Need a loo",
       "short_name": "Need a loo",
       "description": "Best stops near you",

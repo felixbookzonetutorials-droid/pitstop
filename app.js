@@ -226,6 +226,7 @@ function onPosition(c, heading, speed, acc) {
   if (S.journey) journeyTick(); else if (S.drive) { updateAlert(); scan(); updateStrip() } else suggestDrive();
   visitWatch(c);
   if (S.panel === 'now' && S.nowAt && (km(S.nowAt, c) > 0.15 || Date.now() - S.nowT > 30000)) openNow(true);
+  if (S.panel === 'break' && S.nowAt && km(S.nowAt, c) > 0.3) openBreak(true);
 }
 
 // ---------- noticed you're driving? offer Drive mode (it can't start itself: phones need a tap before speaking)
@@ -355,24 +356,24 @@ setInterval(() => { if (S.awake && !wake) keepAwake() }, 20000);
 const body = $('body');
 function setPanel(name) {
   S.panel = name;
-  for (const [id, n] of [['aApt', 'apt'], ['aFilt', 'filt'], ['aCheck', 'check'], ['aCharge', 'charge']]) $(id).setAttribute('aria-pressed', name === n);
+  for (const [id, n] of [['aBreak', 'break'], ['aApt', 'apt'], ['aFilt', 'filt'], ['aCheck', 'check'], ['aCharge', 'charge']]) $(id).setAttribute('aria-pressed', name === n);
   layoutFab();
 }
 function head(title) { return `<div class="h"><h2>${title}</h2><button class="x" data-close aria-label="Close">×</button></div>` }
 function wireClose() { const x = body.querySelector('[data-close]'); if (x) x.onclick = () => { body.innerHTML = ''; setPanel(null); S.sel = null; setSel(null) } }
-function itemHTML(t, d, extra, r) {
+function itemHTML(t, d, extra, r, meta2) {
   const c = CAT[t.c];
   const meta = t.ev ? `${t.ev.mcd ? "🍔 McDonald's · " : ''}⚡ ${chargers(t)} · ${t.ev.kw} kW${teslaOf(t) ? ' · <b>' + TESLA[teslaOf(t)] + '</b>' : t.ev.op ? ' · ' + esc(t.ev.op) : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(t)]}`
     : S.walk ? `${esc(c.label)} · ${['cust', 'mcd'].includes(c.group) ? 'customers' : isFree(t) ? 'free' : 'paid'}${t.w ? ' · ♿' : ''}`
     : `${t.tc ? '✓ ' : ''}${esc(c.label)} · ${c.ps >= 3 ? 'car park' : c.ps ? 'street parking' : 'hard to stop'}`;
   const o = openState(t), ot = o ? `<span class="${o.open ? 'op' : 'cl'}">${openTxt(o)}</span>` : '';
-  return `<span class="dot" style="background:${GCOL[c.group]}"></span><span style="min-width:0"><div class="t">${favs[t.sid] ? '★ ' : ''}${esc(t.n)}</div><div class="m">${r ? `<b>${r.extra < 1 ? 'Right on your way' : (r.known ? '+' : 'about +') + r.extra + ' min extra'}</b> · ` : ''}${extra || ''}${t.rep && t.rep.toilet ? '✓ Verified · ' : ''}${meta}${ot ? ' · ' + ot : ''}</div></span><span class="d">${r ? r.min + ' min' : minsTxt(d)}<small>${distTxt(d)}</small></span>`;
+  return `<span class="dot" style="background:${GCOL[c.group]}"></span><span style="min-width:0"><div class="t">${favs[t.sid] ? '★ ' : ''}${esc(t.n)}</div><div class="m">${r ? `<b>${r.extra < 1 ? 'Right on your way' : (r.known ? '+' : 'about +') + r.extra + ' min extra'}</b> · ` : ''}${extra || ''}${meta2 || (t.rep && t.rep.toilet ? '✓ Verified · ' : '') + meta}${ot ? (meta2 ? '<br>' : ' · ') + ot : ''}</div></span><span class="d">${r ? r.min + ' min' : minsTxt(d)}<small>${distTxt(d)}</small></span>`;
 }
 function fillList(el, rows) {
   el.innerHTML = ''; if (!rows.length) { el.innerHTML = '<p class="fine">Nothing nearby matches your filters. Try removing one.</p>'; return }
   for (const o of rows) {
     const row = document.createElement('div'); row.className = 'itemrow';
-    const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : o.note || '', o.r); b.onclick = () => openStop(o.t, true);
+    const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : o.note || '', o.r, o.meta); b.onclick = () => openStop(o.t, true);
     if (trip() && trip().near.has(o.t.id)) { const a = document.createElement('button'); a.className = 'go'; a.style.border = 0; a.innerHTML = 'Add<br>stop'; a.setAttribute('aria-label', 'Stop at ' + o.t.n + ' on the way'); a.onclick = () => addVia(o.t); row.append(b, a); el.appendChild(row); continue }
     const g = document.createElement('a'); g.className = 'go'; g.href = navUrl(o.t); g.target = '_blank'; g.rel = 'noopener'; g.innerHTML = 'Go<br>↗'; g.setAttribute('aria-label', 'Directions to ' + o.t.n);
     g.addEventListener('click', () => { count('nav'); rememberVisit(o.t) });
@@ -390,7 +391,7 @@ function nearest(c, radius) {
 // ---------- 🏁 My route: type or say where you are going, and only the stops on the way are shown
 // Finding the address: postcodes.io (postcodes) and OpenStreetMap's Nominatim (at most one search a second, never while typing).
 // The likely route and the true extra minutes for each stop: FOSSGIS's free OSRM service. All set in config.js, so they can be swapped or switched off.
-const RT = Object.assign({ find: 'https://nominatim.openstreetmap.org/search', findBackup: 'https://photon.komoot.io/api/', postcode: 'https://api.postcodes.io/postcodes/', route: 'https://routing.openstreetmap.de/routed-car' }, (window.PITSTOP_CONFIG || {}).trip);
+const RT = Object.assign({ find: 'https://nominatim.openstreetmap.org/search', findBackup: 'https://photon.komoot.io/api/', postcode: 'https://api.postcodes.io/postcodes/', route: 'https://routing.openstreetmap.de/routed-car', places: 'https://overpass-api.de/api/interpreter' }, (window.PITSTOP_CONFIG || {}).trip);
 S.route = null; S.extra = store.get('ps-extra', 5);
 const trip = () => S.walk ? null : S.route;
 let lastAsk = 0;
@@ -496,7 +497,7 @@ async function measure(rows) {
 async function settle(pick, redraw) { for (let i = 0; i < 4; i++) { if (!await measure(pick())) return; refreshStops(); redraw() } }
 const toiletOk = t => matches(t) && !tuOf(t) && !closedThen(t);
 function closedThen(t) { // closed by the time you get there
-  const R = trip(); if (!R || !t.hs || !window.PSHours) return isClosed(t);
+  const R = trip(); if (!R || !t.hs || !window.PSHours || !R.near.has(t.id)) return isClosed(t);
   const o = PSHours.state(t.hs, new Date(Date.now() + Math.max(0, R.near.get(t.id).along - R.here) / R.line.km * R.min * 60000)); return !!(o && o.open === false);
 }
 const chargeOk = t => t.ev && matches(t);
@@ -543,7 +544,7 @@ function followRoute(c) {
   if (R.via && !R.redo && km(c, [R.via.lo, R.via.la]) < 0.12 && S.speed < 4) { const n = R.via.n; R.via = null; const v = store.get('ps-trip', null); if (v) store.set('ps-trip', { ...v, via: null }); if (S.journey) { say(`You're at ${n}. When you set off, I'll carry on to ${R.to.n}.`, true); if (S.panel === 'journey') openJourney() } }
   if (R.via && R.via.at != null && R.here * R.km / R.line.km > R.via.at + 0.4) { const n = R.via.n; R.via = null; const v = store.get('ps-trip', null); if (v) store.set('ps-trip', { ...v, via: null }); if (S.journey) { say(`You've gone past ${n}, so I'm carrying on to ${R.to.n}.`, true); if (S.panel === 'journey') openJourney() } }
   if (S.journey ? !R.via && (km(c, [R.to.lo, R.to.la]) < 0.06 || R.line.km - R.here < 0.05) : km(c, [R.to.lo, R.to.la]) < 0.25) {
-    if (S.journey) { say(`You have arrived at ${R.to.n}.`, true); body.innerHTML = ''; setPanel(null) } endRoute(`You’re at ${R.to.n}. Route ended`); if (S.panel === 'now') openNow(); else if (S.panel === 'charge') openCharge(); return }
+    if (S.journey) { say(`You have arrived at ${R.to.n}.`, true); body.innerHTML = ''; setPanel(null) } endRoute(`You’re at ${R.to.n}. Route ended`); if (S.panel === 'now') openNow(); else if (S.panel === 'charge') openCharge(); else if (S.panel === 'break') openBreak(); return }
   const o = R.line.locate(c, R.here), J = S.journey;
   if (o && o.off < (J ? 0.07 : 0.5)) { R.here = o.along; offSince = 0; return }
   offSince = offSince || Date.now();
@@ -595,35 +596,36 @@ function guide() {
 }
 // offer a stop about one to six minutes before you get to it, never on top of a turn
 S.tell = store.get('ps-tell', 'charge');
-const tells = () => S.ev ? S.tell : 'toilet';
+const tells = () => S.tell === 'break' && S.fuel ? 'break' : S.ev ? S.tell : 'toilet';
 function offerStops() {
   const R = S.route, now = Date.now(); if (S.alert || R.via || R.busy || now - (S.lastOffer || 0) < 45000 || now - (S.turnSaid || 0) < 5000) return;
   const n = nextTurn(); if (n && S.speed > 1 && n.d * 1000 / S.speed < 28) return;
   const soon = f => routeRows(f).filter(o => !S.alerted.has(o.t.id) && !needsApp(o.t) && o.inMin >= 1 && o.inMin <= 6 && o.ahead > 0.5); let list = [];
-  if (tells() !== 'toilet') list = soon(chargeOk);
-  if (!list.length && tells() !== 'charge' && now - (S.lastLoo || 0) > 8 * 60000) { list = soon(t => !t.ev && toiletOk(t) && CAT[t.c].ps >= 3); if (list.length) { list.sort((a, b) => score(b.t) - score(a.t) || a.d - b.d) } }
+  if (tells() === 'break') { if (now - (S.lastBreak || 0) > 5 * 60000) list = soon(breakGood).map(o => ({ ...o, brk: true })); if (now - (S.lookT || 0) > 60000) { S.lookT = now; lookUp(routeRows(breakSpot).filter(o => o.inMin < 25), () => {}) } }
+  else if (tells() !== 'toilet') list = soon(chargeOk);
+  if (!list.length && ['both', 'toilet'].includes(tells()) && now - (S.lastLoo || 0) > 8 * 60000) { list = soon(t => !t.ev && toiletOk(t) && CAT[t.c].ps >= 3); if (list.length) { list.sort((a, b) => score(b.t) - score(a.t) || a.d - b.d) } }
   if (!list.length) return;
   if (!list[0].r.known && (R.fails || 0) < 3) { measure(list); return } // the true extra minutes first
-  if (!list[0].t.ev) S.lastLoo = now; S.lastOffer = now; S.alerted.set(list[0].t.id, now); found = list.slice(0, 5); foundAt = now; tellFound(); chime();
+  if (list[0].brk) S.lastBreak = now; else if (!list[0].t.ev) S.lastLoo = now; S.lastOffer = now; S.alerted.set(list[0].t.id, now); found = list.slice(0, 5); foundAt = now; tellFound(); chime();
 }
 function showOffer(o) {
-  S.alert = { t: o.t, offer: o }; $('alArrow').textContent = o.t.ev ? '⚡' : '🚻'; drawOffer();
+  S.alert = { t: o.t, offer: o }; $('alArrow').textContent = o.brk ? '☕' : o.t.ev ? '⚡' : '🚻'; drawOffer();
   if (!S.alert) return; $('alGo').textContent = 'Stop here'; $('alSkip').textContent = 'Carry on'; $('alGo').removeAttribute('href'); $('alGo').setAttribute('role', 'button'); $('alert').hidden = false; $('strip').hidden = true; setSel(o.t);
 }
 function drawOffer() {
   const R = S.route, t = S.alert.t, o = R.near.get(t.id), d = o ? (o.along - R.here) * R.km / R.line.km : 0; if (!o || d < 0.05) { dismissAlert(); return }
-  $('alBig').textContent = `${distTxt(d)}: ${t.n}`; const x = Math.round(extraMin(t)); $('alSmall').textContent = `${t.ev ? chargers(t) + `, up to ${t.ev.kw} kW` : CAT[t.c].park} · ${x < 1 ? 'right on your way' : '+' + x + ' min extra'}`;
+  $('alBig').textContent = `${distTxt(d)}: ${t.n}`; const x = Math.round(extraMin(t)); $('alSmall').textContent = `${t.ev ? chargers(t) + `, up to ${t.ev.kw} kW` : CAT[t.c].park} · ${x < 1 ? 'right on your way' : '+' + x + ' min extra'}${S.alert.offer.brk ? ' · ' + breakBits(t).join(' · ') : ''}`;
 }
 function journeyTick() { if (!trip()) return; guide(); if (S.alert && S.alert.offer) drawOffer(); offerStops(); if ($('jLeft')) $('jLeft').textContent = leftTxt() }
 async function addVia(t) {
   const R = S.route; if (!R) return; const J = S.journey; count('nav'); rememberVisit(t); if (S.alert) dismissAlert(); found = [];
   R.redo = true; // no other re-route meanwhile
-  try { await planRoute(R.to, true, t); offSince = 0; if (J) { say(`Okay. ${t.n} first, then on to ${R.to.n}.`, true); openJourney() } else { toast('Stop added. Tap Start journey when you are ready'); if (S.panel === 'charge') openCharge(); else openNow() } }
+  try { await planRoute(R.to, true, t); offSince = 0; if (J) { say(`Okay. ${t.n} first, then on to ${R.to.n}.`, true); openJourney() } else { toast('Stop added. Tap Start journey when you are ready'); if (S.panel === 'charge') openCharge(); else if (S.panel === 'break') openBreak(); else openNow() } }
   catch (e) { R.redo = false; if (J) say("I couldn't add that stop. Check your signal.", true); else toast('Could not add that stop. Check your signal and try again') }
 }
 async function dropVia() {
   const R = S.route; if (!R || !R.via) return; R.redo = true;
-  try { await planRoute(R.to, true); if (S.journey) { say(`Okay. Straight on to ${R.to.n}.`, true); openJourney() } else if (S.panel === 'charge') openCharge(); else openNow() } catch (e) { R.redo = false; toast('Could not change the route. Check your signal and try again') }
+  try { await planRoute(R.to, true); if (S.journey) { say(`Okay. Straight on to ${R.to.n}.`, true); openJourney() } else if (S.panel === 'charge') openCharge(); else if (S.panel === 'break') openBreak(); else openNow() } catch (e) { R.redo = false; toast('Could not change the route. Check your signal and try again') }
 }
 async function startJourney() {
   const R = trip(); if (!R || S.journey) return; unlockAudio(); if (S.demo) stopDemo(true); if (!S.pos) { toast('Still finding where you are'); return }
@@ -633,7 +635,7 @@ async function startJourney() {
   if (!o || o.off > 0.15 || !R.turns.length) { try { await planRoute(R.to, true, R.via) } catch (e) { toast('No signal, so I am using the route from before') } }
   if (!S.journey || !S.route) return; S.route.turns.forEach(t => { t.s0 = t.s1 = t.s2 = t.done = false });
   openJourney(); map.easeTo({ center: S.pos, zoom: 15.5 }); const n = nextTurn();
-  say(`Starting the journey to ${S.route.to.n}. ${distSpoken(S.route.km)}, about ${leftMin()} minutes without traffic. ${n && n.t.w !== 'arrive' ? cap(`in ${nice(n.d)}, ${n.t.w}. `) : ''}I'll tell you about ${tells() === 'both' ? 'chargers and toilets' : tells() === 'charge' ? 'chargers' : 'toilets'} on the way.`, true); S.turnSaid = Date.now() + 8000;
+  say(`Starting the journey to ${S.route.to.n}. ${distSpoken(S.route.km)}, about ${leftMin()} minutes without traffic. ${n && n.t.w !== 'arrive' ? cap(`in ${nice(n.d)}, ${n.t.w}. `) : ''}I'll tell you about ${tells() === 'break' ? 'good places for a break' : tells() === 'both' ? 'chargers and toilets' : tells() === 'charge' ? 'chargers' : 'toilets'} on the way.`, true); S.turnSaid = Date.now() + 8000;
   if (n) n.t.s1 = n.d < 0.4; guide();
 }
 function stopJourney() { if (!S.journey) return; S.journey = false; document.body.classList.remove('journey'); $('turn').hidden = true; if (S.alert) dismissAlert(); if (S.drive) { S.drive = false; $('aDrive').setAttribute('aria-pressed', false); map.easeTo({ bearing: 0 }) } if (S.panel === 'journey') { body.innerHTML = ''; setPanel(null) } }
@@ -641,7 +643,7 @@ function openJourney() {
   const R = trip(); if (!R) return openNow(); setPanel('journey');
   const g = `https://www.google.com/maps/dir/?api=1&destination=${R.to.la},${R.to.lo}${R.via ? `&waypoints=${R.via.la},${R.via.lo}` : ''}&travelmode=driving`;
   body.innerHTML = `<div class="card" style="gap:8px"><div><b>🏁 To ${esc(R.to.n)}</b><br><span class="fine" id="jLeft">${leftTxt()}</span></div>${viaBar()}
-    ${S.ev ? `<div class="chips">${[['charge', '⚡ Chargers'], ['toilet', '🚻 Toilets'], ['both', 'Both']].map(([k, l]) => `<button class="chip" data-tell="${k}" aria-pressed="${S.tell === k}">${l}</button>`).join('')}</div>` : ''}
+    ${S.ev || S.fuel ? `<div class="chips">${(S.ev ? [['charge', '⚡ Chargers'], ['toilet', '🚻 Toilets'], ['both', 'Both'], ['break', '☕ Breaks']] : [['toilet', '🚻 Toilets'], ['break', '☕ Breaks']]).map(([k, l]) => `<button class="chip" data-tell="${k}" aria-pressed="${tells() === k}">${l}</button>`).join('')}</div>` : ''}
     <div class="row"><button class="btn" id="jEnd">End journey</button><a class="btn" href="${g}" target="_blank" rel="noopener">Google Maps ↗</a></div>
     <p class="fine">Keep PitStop on the screen: it can’t speak behind another app.${SR ? ' Say “yes” to stop at a place it offers, or “carry on”.' : ''}</p></div>`;
   $('jEnd').onclick = () => endRoute('Journey ended'); if ($('viaOff')) $('viaOff').onclick = dropVia;
@@ -669,6 +671,7 @@ function openNow(refresh) {
   wireClose(); wireBar(openNow);
 }
 $('aNow').onclick = () => { count('now'); openNow() };
+$('aBreak').onclick = () => { if (S.panel === 'break') { body.innerHTML = ''; setPanel(null) } else { count('break'); openBreak() } };
 
 function openStop(t, center) {
   if (!t) return; S.sel = t; setSel(t); setPanel('stop');
@@ -686,6 +689,7 @@ function openStop(t, center) {
       <dt>Cost</dt><dd>${esc(costText(t))}</dd>`}
       ${t.ev ? '' : `<dt>Hours</dt><dd>${openState(t) ? `<b>${openTxt(openState(t), true)}</b><br>` : ''}${is24(t) && !t.h ? (openState(t) ? '' : 'Open 24 hours') : t.h ? `<span class="fine">${esc(t.h)}</span>` : 'Not listed'}</dd>`}
       ${S.walk && t.w ? '<dt>Access</dt><dd>♿ Wheelchair accessible</dd>' : ''}
+      ${!S.walk && (t.ev || CAT[t.c].ps >= 3) && t.c !== 'fuel' ? `<dt>Break</dt><dd>${breakBits(t).map(esc).join('<br>')}</dd>` : ''}
       ${t.a ? `<dt>Address</dt><dd>${esc(t.a)}</dd>` : ''}
       ${t.rep ? `<dt>Drivers say</dt><dd>${esc(t.rep.note)} <span class="fine">(${t.rep.yes > 1 ? t.rep.yes + ' drivers' : esc(t.rep.by)}, ${esc(t.rep.date)})</span></dd>` : ''}
       <dt>Source</dt><dd class="fine">${esc(t.s)}</dd>
@@ -716,6 +720,87 @@ function nearToilet(h) {
   for (const t of S.T) { if (t.ev || Math.abs(t.la - h.la) > 0.006 || tuOf(t) || isClosed(t) || !CAT[t.c] || CAT[t.c].ps < 1) continue;
     const d = km([h.lo, h.la], [t.lo, t.la]); if (d < 0.45 && (!best || d < best.d)) best = { t, d } }
   return best ? `<br><span class="fine">Nearest likely toilet: <a href="#" data-near="${best.t.id}">${esc(best.t.n)}</a>, ${distTxt(best.d)} walk</span>` : '';
+}
+// ---------- ☕ Take a break: one stop that does it all, for any car
+// Electric: a charger with a toilet and food a short walk away. Hybrid, petrol and diesel: somewhere to park with a toilet and food, and fuel close by if wanted.
+S.fuel = store.get('ps-fuel', S.ev ? 'ev' : ''); S.wantFuel = store.get('ps-wantfuel', false);
+const WALK = 0.35; // km in a straight line: about a five-minute walk
+const cell = (lo, la) => Math.floor(lo / 0.01) + ':' + Math.floor(la / 0.01);
+let grid = null; const looked = store.get('ps-near', {}); // live places to eat already looked up, by stop, kept 30 days on this phone
+function gridAdd(x) { const k = cell(x.lo, x.la); grid.has(k) ? grid.get(k).push(x) : grid.set(k, [x]) }
+function around(t, r) {
+  if (!grid) { grid = new Map(); S.T.forEach(gridAdd); for (const k in looked) { if (Date.now() - looked[k].at > 30 * 864e5) delete looked[k]; else looked[k].p.forEach(addLive) } }
+  const cx = Math.floor(t.lo / 0.01), cy = Math.floor(t.la / 0.01), n = Math.ceil(r / 0.65), out = [];
+  for (let x = cx - n; x <= cx + n; x++) for (let y = cy - n; y <= cy + n; y++) for (const o of grid.get(x + ':' + y) || []) { if (o === t) continue; const d = km([t.lo, t.la], [o.lo, o.la]); if (d < r) out.push({ t: o, d }) }
+  return out.sort(byDist);
+}
+const liveSeen = new Set();
+function addLive(a) { const [n, lo, la, k, h] = a, id = n + lo + la; if (liveSeen.has(id)) return; liveSeen.add(id); gridAdd({ n, lo, la, live: k, hs: h && window.PSHours ? PSHours.parse(h) : null }) }
+const shut = t => { const o = t.hs && window.PSHours ? PSHours.state(t.hs) : null; return !!(o && o.open === false) };
+const noLoo = t => (t.rep && t.rep.toilet === false) || (fb[t.sid] && fb[t.sid].nt);
+// how good a place is for food: a café or McDonald's beats a pub, and a pub beats a supermarket sandwich. In km added to the walk
+const foodCost = t => t.live ? (t.live === 'food' ? 0 : null) : ({ mcd: 0, mcd_dt: 0, cafe: 0, services: 0, pub: 0.12, supermarket: 0.15 })[t.c] ?? null;
+const brk = new Map();
+function breakOf(t) { // what is at this stop, or a short walk from it
+  const old = brk.get(t.id); if (old && Date.now() - old.at < 60000) return old;
+  const near = around(t, WALK).filter(o => !shut(o.t)), b = { at: Date.now(), loo: null, food: null, fuel: null };
+  if (!noLoo(t) && (t.ev ? evToilet(t) !== 'unknown' : !tuOf(t))) b.loo = { here: true, sure: evToilet(t) === 'yes' || !!(t.rep && t.rep.toilet) };
+  const own = t.ev ? (t.ev.mcd ? 0 : null) : foodCost(t); if (own != null) b.food = { here: true, t, cost: own };
+  for (const o of near) { const c = foodCost(o.t); if (c != null && (!b.food || o.d + c < b.food.cost)) b.food = { t: o.t, d: o.d, cost: o.d + c } }
+  if (!b.loo) { const f = b.food && !b.food.here && !b.food.t.live && !noLoo(b.food.t) ? { t: b.food.t, d: b.food.d } : null, w = near.find(o => o.t.live ? o.t.live === 'wc' : !o.t.ev && !tuOf(o.t) && !noLoo(o.t)); b.loo = f && (!w || f.d < w.d + 0.1) ? f : w || null }
+  if (S.fuel !== 'ev') { const f = around(t, 1.2).find(o => o.t.c === 'fuel' && !shut(o.t)); if (f) b.fuel = f }
+  brk.set(t.id, b); return b;
+}
+// where you would leave the car
+function breakSpot(t) { return S.fuel === 'ev' ? !!t.ev && matches(t) : !t.ev && ['supermarket', 'services', 'mcd_dt'].includes(t.c) && !/costco/i.test(t.n) && matches(t) && !closedThen(t) }
+function breakGood(t) { if (!breakSpot(t) || needsApp(t)) return false; const b = breakOf(t); return !!(b.loo && b.food && (S.fuel === 'ev' || !S.wantFuel || b.fuel)) }
+const walkMin = d => Math.max(1, Math.round(d * 1.25 * 12)) + ' min walk';
+function breakBits(t) {
+  const b = breakOf(t), L = [];
+  L.push(!b.loo ? '✗ No toilet found nearby' : '🚻 ' + (b.loo.here ? (b.loo.sure ? 'Toilet here' : 'Toilet likely here') : `${b.food && b.food.t === b.loo.t ? 'Toilet at ' : ''}${b.loo.t.n}, ${walkMin(b.loo.d)}`));
+  L.push(!b.food ? '✗ No food found nearby' : '🍔 ' + (b.food.here ? (t.ev ? "McDonald's here" : t.c === 'supermarket' ? 'Food to buy here' : 'Food here') : `${b.food.t.n}, ${walkMin(b.food.d)}`));
+  if (S.fuel !== 'ev' && (b.fuel || S.wantFuel)) L.push(b.fuel ? `⛽ ${b.fuel.t.n}, ${b.fuel.d < 0.15 ? 'right by it' : distTxt(b.fuel.d * 1.35)}` : '✗ No fuel close by');
+  return L;
+}
+function breakMeta(t) { return `${t.ev ? `⚡ ${chargers(t)} · ${t.ev.kw} kW${teslaOf(t) ? ' · <b>' + TESLA[teslaOf(t)] + '</b>' : ''}` : `🅿️ ${esc(CAT[t.c].label)}: check the parking time limit`}<br>${breakBits(t).map(esc).join('<br>')}` }
+function breakSay(t) { const b = breakOf(t), at = o => o.here ? 'on site' : `at ${o.t.n}, a ${parseInt(walkMin(o.d))} minute walk`; return `${b.loo ? (b.food && !b.loo.here && b.food.t === b.loo.t ? `Food and toilet ${at(b.loo)}. ` : `Toilet ${b.loo.here && !b.loo.sure ? 'likely ' : ''}${at(b.loo)}. `) : ''}${b.food && !(b.loo && !b.loo.here && b.food.t === b.loo.t) ? `Food ${at(b.food)}. ` : ''}${S.fuel !== 'ev' && S.wantFuel && b.fuel ? `Fuel at ${b.fuel.t.n}. ` : ''}` }
+function breakRows(good) { // closest first; two places on the same site count once
+  const c = here(), test = t => good ? breakGood(t) : breakSpot(t); let L;
+  if (trip()) L = routeRows(test); else { const near = S.T.filter(t => Math.abs(t.la - c[1]) < 0.23).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < 25).sort(byDist); L = []; for (const o of near) { if (test(o.t)) L.push(o); if (L.length >= 24) break } }
+  const out = []; for (const o of L) if (!out.some(q => km([q.t.lo, q.t.la], [o.t.lo, o.t.la]) < 0.12)) out.push(o); return out;
+}
+// ask OpenStreetMap what there is to eat (and any public toilet) around the stops about to be shown. Only the stops' positions are sent, not yours
+let lookBusy = false, lookFailed = 0;
+async function lookUp(rows, redraw) {
+  const url = RT.places; if (!url || lookBusy || !navigator.onLine || Date.now() - lookFailed < 120000) return;
+  const want = rows.filter(o => !looked[o.t.sid]).slice(0, 8); if (!want.length) return; lookBusy = true;
+  const area = f => want.map(o => `nwr(around:${WALK * 1000},${o.t.la.toFixed(5)},${o.t.lo.toFixed(5)})${f};`).join('');
+  const c = new AbortController(), tm = setTimeout(() => c.abort(), 15000);
+  try {
+    const res = await fetch(url, { method: 'POST', signal: c.signal, body: new URLSearchParams({ data: `[out:json][timeout:12];(${area('[amenity~"^(cafe|fast_food|restaurant)$"][name]')}${area('[amenity=toilets][access!~"^(private|no|customers)$"]')});out tags center 400;` }) });
+    if (!res.ok) throw new Error(res.status); const j = await res.json(); if (!j.elements || j.remark) throw new Error('partial');
+    const P = j.elements.map(e => { const q = e.center || e, g = e.tags || {}; return [g.name || 'Public toilet', +(+q.lon).toFixed(5), +(+q.lat).toFixed(5), g.amenity === 'toilets' ? 'wc' : 'food', g.opening_hours || ''] }).filter(x => !isNaN(x[1]));
+    for (const o of want) looked[o.t.sid] = { at: Date.now(), p: P.filter(x => km([o.t.lo, o.t.la], [x[1], x[2]]) < WALK + 0.02).slice(0, 25) };
+    P.forEach(addLive); brk.clear(); const k = Object.keys(looked); if (k.length > 150) k.sort((a, b) => looked[a].at - looked[b].at).slice(0, k.length - 150).forEach(x => delete looked[x]);
+    store.set('ps-near', looked); lookBusy = false; redraw();
+  } catch (e) { lookFailed = Date.now() } finally { clearTimeout(tm); lookBusy = false }
+}
+function setFuel(f) { S.fuel = f; store.set('ps-fuel', f); brk.clear(); if (S.ev !== (f === 'ev')) setEV(f === 'ev') }
+function openBreak(refresh) {
+  if (refresh !== true) unlockAudio(); setPanel('break'); S.nowAt = here(); S.nowT = Date.now();
+  const cars = `<div class="chips" role="group" aria-label="What do you drive?">${[['ev', '⚡ Electric'], ['hybrid', 'Hybrid'], ['petrol', 'Petrol or diesel']].map(([k, l]) => `<button class="chip" data-fuel="${k}" aria-pressed="${S.fuel === k}">${l}</button>`).join('')}${S.fuel && S.fuel !== 'ev' ? `<button class="chip" id="wantFuel" aria-pressed="${S.wantFuel}">⛽ I need fuel too</button>` : ''}</div>`;
+  const wire = () => { wireClose(); wireBar(openBreak); body.querySelectorAll('[data-fuel]').forEach(b => b.onclick = () => { setFuel(b.dataset.fuel); openBreak() }); if ($('wantFuel')) $('wantFuel').onclick = () => { S.wantFuel = !S.wantFuel; store.set('ps-wantfuel', S.wantFuel); openBreak() } };
+  if (!S.fuel) { body.innerHTML = head('☕ Take a break') + '<p class="fine"><b>What do you drive?</b> You only need to choose once.</p>' + cars; wire(); return }
+  const good = breakRows(true), rows = good.slice(0, 6), have = new Set(good.map(o => o.t)), last = rows.length ? rows[rows.length - 1].d : Infinity;
+  const near = breakRows(false).filter(o => !have.has(o.t) && !good.some(g => km([g.t.lo, g.t.la], [o.t.lo, o.t.la]) < 0.12)), some = near.filter(o => o.d < last).slice(0, 3), M = o => ({ ...o, meta: breakMeta(o.t) });
+  body.innerHTML = head('☕ ' + (trip() ? 'Breaks on your way' : 'Take a break')) + routeBar() + cars
+    + `<p class="fine">${S.fuel === 'ev' ? 'Chargers with a toilet and food within about five minutes’ walk' : 'Places to park with a toilet and food' + (S.wantFuel ? ', and fuel close by' : '')}, closest first.</p>`
+    + (rows.length ? '<div class="list" id="brList"></div>' : `<p class="fine"><b>Nothing nearby has everything.</b>${trip() ? ' Try allowing more extra minutes.' : ''}</p>`)
+    + (some.length ? '<p class="fine"><b>Close, but something is missing</b></p><div class="list" id="brSome"></div>' : '')
+    + '<p class="fine">Places to eat come from OpenStreetMap and can be out of date. Check that they are open.</p>';
+  if (rows.length) fillList($('brList'), rows.map(M)); if (some.length) fillList($('brSome'), some.map(M));
+  wire(); const again = () => { if (S.panel === 'break') openBreak(true) };
+  lookUp(rows.concat(near.slice(0, 8)).sort(byDist), again); if (trip() && refresh !== true) settle(() => breakRows(false).slice(0, 40), again);
 }
 // ---------- ⚡ Charge: the charging hubs, closest first
 function openCharge(again) {
@@ -761,7 +846,7 @@ function openCharge(again) {
 }
 $('aCharge').onclick = () => { if (S.panel === 'charge') { body.innerHTML = ''; setPanel(null) } else { count('charge'); openCharge() } };
 function setEV(on) {
-  S.ev = on; store.set('ps-ev', on); document.body.classList.toggle('ev', on); $('aCharge').hidden = !on;
+  S.ev = on; store.set('ps-ev', on); S.fuel = on ? 'ev' : S.fuel === 'ev' ? '' : S.fuel; store.set('ps-fuel', S.fuel); brk.clear(); document.body.classList.toggle('ev', on); $('aCharge').hidden = !on;
   if (on) S.cats.add('ev'); else S.cats.delete('ev');
   store.set('ps-filters', { c: [...S.cats], n: [...S.needs] }); refreshStops(); layoutFab();
 }
@@ -828,7 +913,7 @@ $('aFilt').onclick = () => S.panel === 'filt' ? (body.innerHTML = '', setPanel(n
 // ---------- driver reports: queued on the phone, sent to the Pit Stop Google Form (see config.js)
 const checked = store.get('ps-checked', {});
 let dev = store.get('ps-dev', null); if (!dev) { dev = Math.random().toString(36).slice(2, 10); store.set('ps-dev', dev) }
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 function formCfg() { const f = window.PITSTOP_CONFIG && window.PITSTOP_CONFIG.reportForm; return f && f.action && f.field ? f : null }
 function sendReport(o) { const box = store.get('ps-outbox', []); box.push({ ...o, dev, v: APP_VERSION, ts: new Date().toISOString() }); store.set('ps-outbox', box); flushOutbox() }
 let flushing = false;
@@ -951,7 +1036,7 @@ function openAbout() {
     <p><b>Pit Stop</b> finds toilets you can actually use: supermarkets, motorway services, airports, EV charging hubs, public toilets and more. It's free, with no sign-up. <i>A Felixbookzone Innovations project.</i></p>
     <p class="fine"><b>Please check before you rely on it.</b> Places, opening hours and facilities change, and some listings are out of date. Look for signs, park legally and follow the Highway Code. Never use your phone while driving: use voice alerts and a phone mount.</p>
     <h4>What stays on your phone</h4><p class="fine">Your location, filters, saved stops and settings. Your location is not sent anywhere, except when you use 🏁 My route (below).</p>
-    <h4>What is sent</h4><p class="fine">If you turn on 🎤 voice control, your browser's speech service may send what it hears to the browser's maker. If you use 🏁 My route, the place you type, your starting point, your destination and the stops being compared go to postcodes.io and free OpenStreetMap services (Nominatim or Photon to find the address, FOSSGIS for the route), which may keep them in their logs. Your recent destinations stay on this phone. Otherwise: Only what you choose to send (toilet checks, new places, feedback), and, if switched on below, one anonymous check-in a day: a random code for this phone, the date, Drive or Walk mode, whether the app is installed, how many times features were used, and a rough area (about 7 miles across). No names, numbers, emails or exact locations.</p>
+    <h4>What is sent</h4><p class="fine">If you turn on 🎤 voice control, your browser's speech service may send what it hears to the browser's maker. If you use 🏁 My route, the place you type, your starting point, your destination and the stops being compared go to postcodes.io and free OpenStreetMap services (Nominatim or Photon to find the address, FOSSGIS for the route), which may keep them in their logs. If you use ☕ Take a break, the positions of the stops being shown (not yours) go to OpenStreetMap's Overpass service to find places to eat. Your recent destinations stay on this phone. Otherwise: Only what you choose to send (toilet checks, new places, feedback), and, if switched on below, one anonymous check-in a day: a random code for this phone, the date, Drive or Walk mode, whether the app is installed, how many times features were used, and a rough area (about 7 miles across). No names, numbers, emails or exact locations.</p>
     <div class="row"><button class="btn" id="usageBtn" aria-pressed="${S.share}">${S.share ? '✓ Anonymous usage counts on' : 'Anonymous usage counts off'}</button></div>
     <h4>Data sources</h4><p class="fine">Map © OpenFreeMap and OpenStreetMap contributors. Routes by FOSSGIS (OSRM) and address search by Nominatim or Photon, all using OpenStreetMap data; <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">report a map mistake</a>. Places from OpenStreetMap (ODbL), retailers' station lists, Open Charge Map (EV hubs), Ordnance Survey (Crown copyright), the Toilets4London project and drivers' reports.</p>
     <p class="fine">Version ${APP_VERSION}</p></div>`;
@@ -978,6 +1063,7 @@ function handleLaunch() {
   const q = new URLSearchParams(location.search), stop = q.get('stop'), go = q.get('go');
   if (stop) { const t = S.T.find(x => x.sid === stop); if (t) { count('opened-share'); setTimeout(() => openStop(t, true), 600); return true } }
   if (go === 'now') { setTimeout(() => { count('now'); openNow() }, 600); return true }
+  if (go === 'break') { setTimeout(() => { count('break'); openBreak() }, 600); return true }
   if (go === 'charge') { setTimeout(() => { if (!S.ev) setEV(true); count('charge'); openCharge() }, 600); return true }
   if (go === 'airports') { setTimeout(() => { count('apt'); openAirports() }, 600); return true }
   if (go === 'drive') { setTimeout(() => { if (S.walk) setMode(false); if (!S.drive) $('aDrive').click(); toast('Drive mode on. Tap the screen once to turn the voice on') }, 600); return true }
@@ -990,6 +1076,7 @@ document.addEventListener('pointerdown', () => unlockAudio(), { once: true, pass
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let ear = null, hearing = false, found = [], foundAt = 0;
 const WANTS = [
+  [/\b(break|brake|rest|coffee|food|eat|lunch|hungry)\b/, 'place for a break', t => breakGood(t)],
   [/mc ?donald|drive ?thr/, "McDonald's", t => CAT[t.c].group === 'mcd' || (t.ev && t.ev.mcd)],
   [/charg|electric/, 'charging hub', t => t.ev && evOk(t)],
   [/petrol|fuel|diesel|garage/, 'fuel station', t => t.c === 'fuel'],
@@ -1003,7 +1090,7 @@ function tellFound() {
   const r = S.heading != null && S.speed > 2 ? rel(t) : null;
   const where = !r ? '' : r.a < -0.05 ? ', behind you' : Math.abs(r.s) < 0.1 ? ', ahead' : r.s > 0 ? ', to your right' : ', to your left';
   const st = openState(t);
-  say(`${t.n}, ${distSpoken(S.journey && o.r ? Math.max(o.ahead, 0.1) : o.d)} ${o.r ? (S.journey ? 'ahead, ' : 'away on your route, ') + (o.r.extra < 1 ? 'right on your way' : `about ${o.r.extra} extra minute${o.r.extra === 1 ? '' : 's'}`) : 'away' + where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` + (needsApp(t) ? 'It is a Tesla site, so you need the Tesla app. ' : '') : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev ? '' : 'I don\'t know its hours. '}${S.journey && o.r ? 'Say yes to stop there, or carry on' : trip() && o.r ? 'Say stop there to add it, or next one' : 'Say take me there, or next one'}.`, true);
+  say(`${t.n}, ${distSpoken(S.journey && o.r ? Math.max(o.ahead, 0.1) : o.d)} ${o.r ? (S.journey ? 'ahead, ' : 'away on your route, ') + (o.r.extra < 1 ? 'right on your way' : `about ${o.r.extra} extra minute${o.r.extra === 1 ? '' : 's'}`) : 'away' + where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` + (needsApp(t) ? 'It is a Tesla site, so you need the Tesla app. ' : '') : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev || o.brk ? '' : 'I don\'t know its hours. '}${o.brk ? breakSay(t) : ''}${S.journey && o.r ? 'Say yes to stop there, or carry on' : trip() && o.r ? 'Say stop there to add it, or next one' : 'Say take me there, or next one'}.`, true);
 }
 function heard(raw) {
   let q = ' ' + raw.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ') + ' ';
@@ -1025,13 +1112,16 @@ function heard(raw) {
   if (R0 && / (end|cancel|clear|stop|forget) (the |my )?(route|trip|journey) /.test(q)) { endRoute(); found = []; say('Route ended.', true); return true }
   const dest = raw.match(/\b(?:going|heading|driving|travelling|route|on my way|take me|navigate) to (?:the )?(.+)$/i);
   if (dest && !S.walk) { sayRoute(dest[1].replace(/[.?!]+$/, '').replace(/^nearest .*/i, '')); if (!/^nearest /i.test(dest[1])) return true }
-  const w = WANTS.find(x => x[0].test(q)); if (!w) { say('Try: Pit Stop, nearest toilet. Or charger, McDonald\'s, or fuel.', true); return true }
+  const w = WANTS.find(x => x[0].test(q));
+  if (w && w[1] === 'place for a break' && !S.fuel) { openBreak(); say('First, what do you drive? Tap electric, hybrid, or petrol. You only do this once.', true); return true }
+  if (!w) { say('Try: Pit Stop, nearest toilet. Or, I need a break. Or charger, McDonald\'s, or fuel.', true); return true }
   if (!S.pos) { say('Still finding where you are.', true); return true }
-  const list = r => S.T.filter(t => w[2](t) && !isClosed(t) && !(t.rep && t.rep.toilet === false) && !(fb[t.sid] && fb[t.sid].nt)).map(t => ({ t, d: km(S.pos, [t.lo, t.la]) })).filter(o => o.d < r)
+  const list = r => S.T.filter(t => Math.abs(t.la - S.pos[1]) < r / 110 && w[2](t) && !isClosed(t) && !(t.rep && t.rep.toilet === false) && !(fb[t.sid] && fb[t.sid].nt)).map(t => ({ t, d: km(S.pos, [t.lo, t.la]) })).filter(o => o.d < r)
     .sort((a, b) => needsApp(a.t) - needsApp(b.t) || a.d - b.d).slice(0, 5);
   const way = R0 ? routeRows(t => w[2](t) && !closedThen(t) && !(t.rep && t.rep.toilet === false) && !(fb[t.sid] && fb[t.sid].nt)).sort((a, b) => needsApp(a.t) - needsApp(b.t) || a.d - b.d).slice(0, 5) : [];
   if (R0 && !way.length) say(`There's no ${w[1]} on your way within ${S.extra} extra minutes. This is the nearest one.`, true);
   found = way.length ? way : list(8); if (!found.length) found = list(60); foundAt = Date.now(); count('voice');
+  if (w[1] === 'place for a break') { found.forEach(o => o.brk = true); lookUp(breakRows(false).slice(0, 8), () => {}) }
   if (!found.length) { say(`I can't find a ${w[1]} near you.`, true); return true }
   if (R0 && !way.length) setTimeout(() => { tellFound(); foundAt = Date.now() }, 4500); else tellFound();
   foundAt = Date.now(); return true;
@@ -1056,7 +1146,7 @@ function listen() {
   try { r.start() } catch (e) { ear = null }
 }
 function setHear(on) { hearing = on; const b = $('hear'); b.setAttribute('aria-pressed', on); b.style.background = on ? '#00703c' : ''; b.title = on ? 'Voice control on' : 'Voice control off'; if (on) listen(); else if (ear) { try { ear.abort() } catch (e) {} } }
-if (SR) { $('hear').hidden = false; $('hear').onclick = () => { unlockAudio(); setHear(!hearing); toast(hearing ? 'Listening. Say "Pit Stop, nearest toilet", or charger, McDonald\'s, fuel' : 'Voice control off') }; document.addEventListener('visibilitychange', listen) }
+if (SR) { $('hear').hidden = false; $('hear').onclick = () => { unlockAudio(); setHear(!hearing); toast(hearing ? 'Listening. Say "Pit Stop, nearest toilet", "I need a break", or charger, McDonald\'s, fuel' : 'Voice control off') }; document.addEventListener('visibilitychange', listen) }
 
 // ---------- driving / walking switch
 function applyMode(announce) {
