@@ -64,7 +64,8 @@ function count(k) { const c = store.get('ps-cnt', {}); c[k] = (c[k] || 0) + 1; s
 // ---------- geometry helpers (km)
 function km(a, b) { const kx = Math.cos((a[1] + b[1]) / 2 * Math.PI / 180) * 111.32; return Math.hypot((a[0] - b[0]) * kx, (a[1] - b[1]) * 110.54) }
 function bearing(a, b) { const kx = Math.cos((a[1] + b[1]) / 2 * Math.PI / 180) * 111.32; return (Math.atan2((b[0] - a[0]) * kx, (b[1] - a[1]) * 110.54) * 180 / Math.PI + 360) % 360 }
-function mins(d) { return Math.max(1, Math.round(S.walk ? d * 1.25 * 12 : d * 1.35 / 22 * 60)) } // walking ~5 km/h; driving ~22 km/h in town
+// walking ~5 km/h; driving ~22 km/h for the first 8 km of road, then ~40 km/h, as longer trips use faster roads
+function mins(d) { const road = d * 1.35; return Math.max(1, Math.round(S.walk ? d * 1.25 * 12 : (Math.min(road, 8) / 22 + Math.max(0, road - 8) / 40) * 60)) }
 function minsTxt(d) { return mins(d) + ' min' + (S.walk ? ' walk' : '') }
 // distances: miles and feet by default (UK), kilometres and metres as a setting
 function distTxt(d) {
@@ -366,24 +367,32 @@ function fillList(el, rows) {
   el.innerHTML = ''; if (!rows.length) { el.innerHTML = '<p class="fine">Nothing nearby matches your filters. Try removing one.</p>'; return }
   for (const o of rows) {
     const row = document.createElement('div'); row.className = 'itemrow';
-    const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : ''); b.onclick = () => openStop(o.t, true);
+    const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : o.note || ''); b.onclick = () => openStop(o.t, true);
     const g = document.createElement('a'); g.className = 'go'; g.href = navUrl(o.t); g.target = '_blank'; g.rel = 'noopener'; g.innerHTML = 'Go<br>↗'; g.setAttribute('aria-label', 'Directions to ' + o.t.n);
     g.addEventListener('click', () => { count('nav'); rememberVisit(o.t) });
     row.append(b, g); el.appendChild(row);
   }
 }
 
-function nearest(c, radius, n) {
-  return S.T.filter(matches).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < radius)
-    .map(o => ({ ...o, rank: (S.walk ? o.d / (1 + walkScore(o.t) * 0.25) : o.d / (1 + score(o.t) * 0.5)) * (isClosed(o.t) ? 4 : 1) })).sort((a, b) => a.rank - b.rank).slice(0, n);
+// always the closest first. A place that is closed, or not likely to have a toilet, never pushes in front: it comes back as "maybe"
+const byDist = (a, b) => a.d - b.d;
+function nearest(c, radius) {
+  const all = S.T.filter(matches).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < radius).sort(byDist);
+  const good = o => !isClosed(o.t) && !tuOf(o.t);
+  return { sure: all.filter(good), maybe: all.filter(o => !good(o)) };
 }
 function openNow(refresh) {
   if (!refresh) unlockAudio(); setPanel('now');
-  const c = here(); S.nowAt = c; S.nowT = Date.now(); let rows = nearest(c, S.walk ? 1.5 : 5, 6); if (!rows.length) rows = nearest(c, S.walk ? 5 : 25, 6);
-  const fv = S.T.filter(t => favs[t.sid]).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < 8).sort((a, b) => a.d - b.d).slice(0, 3);
-  body.innerHTML = head(S.pos ? (S.walk ? 'Nearest toilets on foot' : 'Best stops near you') : 'Best stops near the map centre') + (fv.length ? '<p class="fine"><b>★ Your saved stops nearby</b></p><div class="list" id="favList"></div><p class="fine"><b>Best stops near you</b></p>' : '') + '<div class="list" id="nowList"></div>' + (S.pos ? '' : '<p class="fine">Turn on location to use where you are.</p>');
+  const c = here(); S.nowAt = c; S.nowT = Date.now(); let near = nearest(c, S.walk ? 1.5 : 5); if (near.sure.length < 3) near = nearest(c, S.walk ? 5 : 25);
+  const rows = near.sure.slice(0, 6), last = rows.length ? rows[rows.length - 1].d : Infinity;
+  const maybe = near.maybe.filter(o => o.d < last).slice(0, 3).map(o => ({ ...o, note: isClosed(o.t) ? '' : 'Toilet not certain · ' }));
+  const shown = new Set([...rows, ...maybe].map(o => o.t));
+  const fv = S.T.filter(t => favs[t.sid] && !shown.has(t)).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < 8).sort(byDist).slice(0, 3);
+  body.innerHTML = head((S.walk ? 'Nearest toilets on foot' : 'Nearest stops') + (S.pos ? '' : ' to the map centre')) + '<div class="list" id="nowList"></div>' + (maybe.length ? '<p class="fine"><b>Also close, but closed or may have no toilet</b></p><div class="list" id="maybeList"></div>' : '') + (fv.length ? '<p class="fine"><b>★ Your other saved stops</b></p><div class="list" id="favList"></div>' : '') + (S.pos ? '' : '<p class="fine">Turn on location to use where you are.</p>');
+  fillList($('nowList'), rows);
+  if (maybe.length) fillList($('maybeList'), maybe);
   if (fv.length) fillList($('favList'), fv);
-  fillList($('nowList'), rows.filter(o => !fv.some(f => f.t === o.t))); wireClose();
+  wireClose();
 }
 $('aNow').onclick = () => { count('now'); openNow() };
 
@@ -432,37 +441,36 @@ function nearToilet(h) {
     const d = km([h.lo, h.la], [t.lo, t.la]); if (d < 0.45 && (!best || d < best.d)) best = { t, d } }
   return best ? `<br><span class="fine">Nearest likely toilet: <a href="#" data-near="${best.t.id}">${esc(best.t.n)}</a>, ${distTxt(best.d)} walk</span>` : '';
 }
-// ---------- ⚡ Charge: the nearest big charging hubs, bigger and faster ones and those with toilets ranked up
+// ---------- ⚡ Charge: the charging hubs, closest first
 function openCharge() {
   setPanel('charge'); const c = here();
   const nets = [...new Set(S.T.filter(t => t.ev && t.ev.op).map(t => t.ev.op))];
   const byCount = {}; S.T.forEach(t => { if (t.ev && t.ev.op) byCount[t.ev.op] = (byCount[t.ev.op] || 0) + 1 });
   nets.sort((a, b) => byCount[b] - byCount[a]);
   const hubs = r => S.T.filter(t => t.ev && matches(t)).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < r)
-    .map(o => { const e = o.t.ev, bonus = Math.min(e.bays || e.rapid, 12) / 12 + (e.ultra ? 0.4 : 0) + ({ yes: 1, likely: 0.5, unknown: 0 })[evToilet(o.t)] + (e.mcd ? 0.6 : 0) - (needsApp(o.t) ? 0.8 : 0); return { ...o, rank: o.d / Math.max(0.3, 1 + bonus) } })
-    .sort((a, b) => a.rank - b.rank);
-  let all = hubs(30); if (!all.length) all = hubs(120);
+    .sort(byDist);
+  let all = hubs(30); if (!all.length) all = hubs(120).slice(0, 3);
   const rows = all.slice(0, 8);
   // the one big suggestion is never a site that a car like yours may not be able to use
   if (S.car !== 'tesla') { const i = rows.findIndex(o => !needsApp(o.t)); if (i > 0) rows.unshift(...rows.splice(i, 1)) }
-  // McDonald's with a charger: food, a toilet and a charge in one stop, so the nearest three have their own place
-  const mcd = all.filter(o => o.t.ev.mcd).sort((a, b) => a.d - b.d).slice(0, 3);
+  // McDonald's with a charger: food, a toilet and a charge in one stop. The close ones are in the list; the next ones have their own place under it
+  const mcd = all.filter(o => o.t.ev.mcd && o.d < 15 && !rows.includes(o)).slice(0, 3);
   body.innerHTML = head(S.pos ? '⚡ Charging hubs near you' : '⚡ Charging hubs near the map centre') + `
     <div class="chips" id="evCar"><button class="chip" data-car="other" aria-pressed="${S.car !== 'tesla'}">My car: not a Tesla</button><button class="chip" data-car="tesla" aria-pressed="${S.car === 'tesla'}">Tesla</button>${S.car === 'tesla' ? '' : `<button class="chip" id="noTes" aria-pressed="${S.noTesla}">Hide all Tesla sites</button><button class="chip" id="tApp" aria-pressed="${S.tapp}">I have the Tesla app</button>`}</div>
     <div class="chips" id="evKw">${[[50, 'All rapid (50 kW+)'], [100, '100 kW+'], [150, 'Ultra 150 kW+']].map(([k, l]) => `<button class="chip" data-kw="${k}" aria-pressed="${S.evMin === k}">${l}</button>`).join('')}</div>
     <details class="nets"${S.evNets.length ? ' open' : ''}><summary>Networks: ${S.evNets.length ? esc(S.evNets.join(', ')) : 'all'}</summary><div class="chips">${nets.slice(0, 14).map(n => `<button class="chip" data-net="${esc(n)}" aria-pressed="${S.evNets.includes(n)}">${esc(n)}</button>`).join('')}</div></details>
     <div id="chBest"></div>
-    ${mcd.length ? '<p class="fine"><b>🍔 McDonald\'s with a charger</b></p><div class="list" id="chMcd"></div>' : ''}
-    <p class="fine"><b>⚡ More charging hubs</b></p><div class="list" id="chList"></div>
+    <p class="fine"><b>⚡ Next closest</b></p><div class="list" id="chList"></div>
+    ${mcd.length ? '<p class="fine"><b>🍔 More McDonald\'s with a charger</b></p><div class="list" id="chMcd"></div>' : ''}
     <p class="fine">Hubs with 3 or more chargers at 50 kW or faster, plus McDonald's with one or two, from Open Charge Map (Apr 2026). Live charger availability isn't shown yet: check the network's app before a long detour.</p>`;
   if (rows.length) {
     const top = rows[0], e = top.t.ev;
-    $('chBest').innerHTML = `<div class="best"><div><span class="fine">⚡ Best nearby</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${chargers(top.t)} · up to ${e.kw} kW${teslaOf(top.t) ? ' · ' + TESLA[teslaOf(top.t)] : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
+    $('chBest').innerHTML = `<div class="best"><div><span class="fine">${rows.some(o => o.d < top.d) ? '⚡ Closest you can use without the Tesla app' : '⚡ Closest to you'}</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${minsTxt(top.d)} · ${chargers(top.t)} · up to ${e.kw} kW${teslaOf(top.t) ? ' · ' + TESLA[teslaOf(top.t)] : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
     $('chGo').addEventListener('click', () => { count('nav'); rememberVisit(top.t) });
     S.sel = top.t; setSel(top.t); S.follow = false; map.easeTo({ center: [top.t.lo, top.t.la], zoom: 13 });
   }
   if (mcd.length) fillList($('chMcd'), mcd);
-  fillList($('chList'), rows.slice(1).filter(o => !mcd.includes(o)));
+  fillList($('chList'), rows.slice(1));
   if (!rows.length) $('chList').innerHTML = '<p class="fine">No hubs match. Try a lower speed or all networks.</p>';
   body.querySelectorAll('[data-car]').forEach(b => b.onclick = () => { S.car = b.dataset.car; store.set('ps-car', S.car); refreshStops(); openCharge() });
   if ($('tApp')) $('tApp').onclick = () => { S.tapp = !S.tapp; store.set('ps-teslaapp', S.tapp); openCharge() };
@@ -480,10 +488,9 @@ function setEV(on) {
 
 function aptStops(a) {
   const c = [a.lon, a.lat];
-  const all = S.T.filter(t => CAT[t.c].ps >= 3 && (!S.needs.has('h24') || is24(t))).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < 15 && o.d > 0.25)
-    .map(o => ({ ...o, rank: o.d / (1 + score(o.t) * 0.4) })).sort((x, y) => x.rank - y.rank);
+  const all = S.T.filter(t => CAT[t.c].ps >= 3 && (!S.needs.has('h24') || is24(t))).map(t => ({ t, d: km(c, [t.lo, t.la]) })).filter(o => o.d < 15 && o.d > 0.25).sort(byDist);
   let sure = all.filter(o => !tuOf(o.t));
-  if (a.pin) { const i = sure.findIndex(o => o.t.n.includes(a.pin)); if (i > 0) sure.unshift(sure.splice(i, 1)[0]); if (i >= 0) sure[0] = { ...sure[0], pin: 1 } }
+  if (a.pin) { const i = sure.findIndex(o => o.t.n.includes(a.pin)); if (i >= 0) sure[i] = { ...sure[i], pin: 1 } }
   sure = sure.slice(0, 4);
   return sure.concat(all.filter(o => tuOf(o.t)).slice(0, 6 - sure.length));
 }
@@ -504,11 +511,11 @@ function openAirport(a, keep) {
     <div class="fact"><span>Drop-off</span><span>${esc(a.charge)}</span></div>
     <div class="fact"><span>Driver wait</span><span>${esc(a.wait)}<div class="badges" style="margin-top:6px">${badges}</div></span></div>
     ${a.inside ? `<div class="fact"><span>Terminals</span><span>${esc(a.inside)}</span></div>` : ''}
-    <p class="fine">Best stops off the airport with free parking. Places that almost always have toilets come first, then forecourts.</p>
+    <p class="fine">Stops off the airport with free parking, closest to the airport first (times are from the airport). Places that almost always have toilets, then forecourts.</p>
     <div class="list" id="aptList"></div>
     ${a.src.length ? `<p class="fine">Sources (2026): ${a.src.map(s => `<a href="${esc(s[1])}" target="_blank" rel="noopener">${esc(s[0])}</a>`).join(' · ')}</p>` : ''}
   </div>`;
-  fillList($('aptList'), aptStops(a).map(o => ({ ...o, d: km(here(), [o.t.lo, o.t.la]) })));
+  fillList($('aptList'), aptStops(a));
 }
 $('aApt').onclick = () => { if (S.panel === 'apt') { body.innerHTML = ''; setPanel(null) } else { count('apt'); openAirports() } };
 
@@ -729,7 +736,7 @@ function heard(raw) {
   const w = WANTS.find(x => x[0].test(q)); if (!w) { say('Try: Pit Stop, nearest toilet. Or charger, McDonald\'s, or fuel.', true); return true }
   if (!S.pos) { say('Still finding where you are.', true); return true }
   const list = r => S.T.filter(t => w[2](t) && !isClosed(t) && !(t.rep && t.rep.toilet === false) && !(fb[t.sid] && fb[t.sid].nt)).map(t => ({ t, d: km(S.pos, [t.lo, t.la]) })).filter(o => o.d < r)
-    .map(o => ({ ...o, rank: o.d * (needsApp(o.t) ? 3 : 1) / (w[1] === 'toilet' ? 1 + (S.walk ? walkScore(o.t) * 0.25 : score(o.t) * 0.5) : 1) })).sort((a, b) => a.rank - b.rank).slice(0, 5);
+    .sort((a, b) => needsApp(a.t) - needsApp(b.t) || a.d - b.d).slice(0, 5);
   found = list(8); if (!found.length) found = list(60); foundAt = Date.now(); count('voice');
   if (!found.length) { say(`I can't find a ${w[1]} near you.`, true); return true }
   tellFound(); foundAt = Date.now(); return true;
