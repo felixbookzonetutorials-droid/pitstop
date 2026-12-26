@@ -15,6 +15,7 @@ Toilets drivers can actually stop at. A web app you install on your phone from a
 | **Shortcuts** | Long-press the home-screen icon: Need a loo, Drive mode, Airports (`?go=now|drive|airports`). |
 | **About & privacy** | What stays on the phone, what is sent, data sources and a disclaimer. |
 | **Go buttons** | Every stop in a list has a Go button that opens directions straight away in your chosen navigation app. |
+| **🏁 My route** | Type or say where you are going: only the toilets and charging hubs on the way are shown, with the extra minutes each adds. The services it uses are free, for light use; set your own under `trip` in `config.js` before a public launch. |
 | **Need a loo** | The 6 nearest stops, closest first. Places that are closed, or may have no toilet, are listed separately. |
 | **Drive mode** | Follows your GPS, keeps the screen on and alerts you (banner, chime, voice) about stops 200 m to 2 km ahead. It only alerts for places that almost always have toilets: supermarkets, services, public toilets and drive-thrus. Not forecourts. |
 | **Airports** | All six London airports: drop-off charges, the driver waiting area (with driver-confirmed toilet info) and the best nearby stops with free parking. |
