@@ -223,7 +223,7 @@ function onPosition(c, heading, speed, acc) {
     map.easeTo(opts);
   }
   followRoute(c);
-  if (S.drive) { updateAlert(); scan(); updateStrip() } else suggestDrive();
+  if (S.journey) journeyTick(); else if (S.drive) { updateAlert(); scan(); updateStrip() } else suggestDrive();
   visitWatch(c);
   if (S.panel === 'now' && S.nowAt && (km(S.nowAt, c) > 0.15 || Date.now() - S.nowT > 30000)) openNow(true);
 }
@@ -277,7 +277,7 @@ function fire(b) {
   const t = b.t, c = CAT[t.c]; S.alerted.set(t.id, Date.now()); S.lastAlert = Date.now(); S.alert = { ...b, minD: rel(t).d, firedAt: Date.now() };
   const w = showAlert();
   $('alSmall').textContent = t.ev ? `⚡ ${t.ev.mcd ? "McDonald's · " : ''}${chargers(t)}, up to ${t.ev.kw} kW · toilet ${evToilet(t) === 'yes' ? 'confirmed' : 'likely'}` : `${t.tc ? '✓ ' : ''}${c.label} · ${c.park}`;
-  $('alGo').href = navUrl(t); $('alert').hidden = false; $('strip').hidden = true; setSel(t);
+  $('alGo').href = navUrl(t); $('alGo').textContent = 'Navigate'; $('alSkip').textContent = 'Not now'; $('alert').hidden = false; $('strip').hidden = true; setSel(t);
   // speak at most twice per stop: once now, once as a short reminder when it is alongside
   const where = `${w.spoken} ${w.side === 'ahead' ? 'ahead' : 'on your ' + w.side}`;
   const line = t.ev ? `Charging hub ${where}: ${t.ev.mcd ? "McDonald's, " : ''}${t.ev.op || t.n}. ${chargers(t)}, up to ${t.ev.kw} kilowatts. ${needsApp(t) ? 'You need the Tesla app here. ' : ''}${({ yes: 'Toilet confirmed.', likely: 'Toilet likely.', unknown: 'Toilet not confirmed.' })[evToilet(t)]}`
@@ -311,8 +311,8 @@ function updateStrip() {
     return `<button class="chipx" data-id="${o.t.id}"><span class="ar"><span style="display:inline-block;transform:rotate(${ang}deg)">↑</span></span>${o.fav ? '★ ' : ''}${esc(nm.length > 16 ? nm.slice(0, 15).trim() + '…' : nm)}<span class="ds">${distTxt(o.d)}</span></button>` }).join('');
   el.hidden = false; el.querySelectorAll('.chipx').forEach(b => b.onclick = () => openStop(S.byId.get(+b.dataset.id), true));
 }
-$('alSkip').onclick = () => { dismissAlert(); S.lastAlert = Date.now() };
-$('alGo').addEventListener('click', () => { count('nav'); if (S.alert) rememberVisit(S.alert.t); setTimeout(dismissAlert, 300) });
+$('alSkip').onclick = () => { if (S.journey) found = []; dismissAlert(); S.lastAlert = Date.now() };
+$('alGo').addEventListener('click', e => { if (S.alert && S.alert.offer) { e.preventDefault(); addVia(S.alert.t); return } count('nav'); if (S.alert) rememberVisit(S.alert.t); setTimeout(dismissAlert, 300) });
 
 // ---------- sound
 const audio = { ctx: null, voice: null, primed: false };
@@ -373,6 +373,7 @@ function fillList(el, rows) {
   for (const o of rows) {
     const row = document.createElement('div'); row.className = 'itemrow';
     const b = document.createElement('button'); b.className = 'item'; b.innerHTML = itemHTML(o.t, o.d, o.pin ? '★ Used by drivers · ' : o.note || '', o.r); b.onclick = () => openStop(o.t, true);
+    if (trip() && trip().near.has(o.t.id)) { const a = document.createElement('button'); a.className = 'go'; a.style.border = 0; a.innerHTML = 'Add<br>stop'; a.setAttribute('aria-label', 'Stop at ' + o.t.n + ' on the way'); a.onclick = () => addVia(o.t); row.append(b, a); el.appendChild(row); continue }
     const g = document.createElement('a'); g.className = 'go'; g.href = navUrl(o.t); g.target = '_blank'; g.rel = 'noopener'; g.innerHTML = 'Go<br>↗'; g.setAttribute('aria-label', 'Directions to ' + o.t.n);
     g.addEventListener('click', () => { count('nav'); rememberVisit(o.t) });
     row.append(b, g); el.appendChild(row);
@@ -423,34 +424,41 @@ function makeLine(coords) {
     const n = Math.ceil(km(L[i - 1], L[i]) / 1.5) || 1, seen = new Set();
     for (let k = 0; k <= n; k++) { const q = key(Math.floor((L[i - 1][0] + (L[i][0] - L[i - 1][0]) * k / n) / 0.05), Math.floor((L[i - 1][1] + (L[i][1] - L[i - 1][1]) * k / n) / 0.03)); if (!seen.has(q)) { seen.add(q); cells.has(q) ? cells.get(q).push(i) : cells.set(q, [i]) } }
   }
-  const locate = p => {
-    const cx = Math.floor(p[0] / 0.05), cy = Math.floor(p[1] / 0.03), kx = Math.cos(p[1] * Math.PI / 180) * 111.32; let best = null;
+  const locate = (p, near) => { // near: where you were a moment ago, so a route that crosses itself does not jump
+    const cx = Math.floor(p[0] / 0.05), cy = Math.floor(p[1] / 0.03), kx = Math.cos(p[1] * Math.PI / 180) * 111.32; let best = null, mine = null;
     for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) for (const i of cells.get(key(x, y)) || []) {
       const ax = (L[i - 1][0] - p[0]) * kx, ay = (L[i - 1][1] - p[1]) * 110.54, bx = (L[i][0] - p[0]) * kx, by = (L[i][1] - p[1]) * 110.54, dx = bx - ax, dy = by - ay;
       const f = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1))), off = Math.hypot(ax + dx * f, ay + dy * f);
-      if (!best || off < best.off) best = { off, along: at[i - 1] + (at[i] - at[i - 1]) * f };
+      const along = at[i - 1] + (at[i] - at[i - 1]) * f, o = { off, along };
+      if (!best || off < best.off) best = o;
+      if (near != null && along > near - 0.3 && along < near + 3 && (!mine || off < mine.off)) mine = o;
     }
-    return best;
+    return mine && mine.off < 0.07 ? mine : best;
   };
   return { L, at, km: run, locate };
 }
 function drawRoute() { if (mapReady) map.getSource('route').setData({ type: 'FeatureCollection', features: trip() ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: S.route.line.L }, properties: {} }, { type: 'Feature', geometry: { type: 'Point', coordinates: [S.route.to.lo, S.route.to.la] }, properties: {} }] : [] }) }
-function useRoute(to, from, coords, dist, secs, at) {
+function useRoute(to, from, coords, dist, secs, at, more) {
   const line = makeLine(coords), near = new Map();
   for (const t of S.T) { const o = line.locate([t.lo, t.la]); if (o && o.off < 2.5) near.set(t.id, o) }
-  S.route = { to, from, line, near, km: dist, min: secs / 60, extra: new Map(), at: at || Date.now(), here: 0 };
-  S.alerted.clear(); refreshStops(); drawRoute();
+  S.route = { to, from, line, near, km: dist, min: secs / 60, extra: new Map(), at: at || Date.now(), here: 0, via: null, turns: [], ...more };
+  if (!S.journey) S.alerted.clear(); refreshStops(); drawRoute();
 }
-async function planRoute(to, quiet) {
+async function planRoute(to, quiet, via) {
   if (!S.pos) throw new Error('nopos');
-  const from = S.pos.slice(), j = await ask(`${RT.route}/route/v1/driving/${from[0].toFixed(5)},${from[1].toFixed(5)};${to.lo.toFixed(5)},${to.la.toFixed(5)}?overview=full&geometries=geojson`);
+  const from = S.pos.slice(), pts = [from].concat(via ? [[via.lo, via.la]] : [], [[to.lo, to.la]]);
+  const url = `${RT.route}/route/v1/driving/${pts.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(';')}?overview=full&geometries=geojson&steps=true`;
+  let j = null; // already moving: start the new route in the direction the car is facing
+  if (S.speed > 3 && S.heading != null) try { j = await ask(`${url}&bearings=${Math.round(S.heading) % 360},60${';'.repeat(pts.length - 1)}`) } catch (e) {}
+  if (!j) j = await ask(url);
   const rt = j && j.routes && j.routes[0]; if (!rt || rt.geometry.coordinates.length < 2) throw new Error('noroute');
-  useRoute(to, from, rt.geometry.coordinates, rt.distance / 1000, rt.duration);
-  store.set('ps-trip', { to, from, c: S.route.line.L.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]), km: S.route.km, s: rt.duration, at: Date.now() });
+  const v = via ? { sid: via.sid, n: via.n, lo: via.lo, la: via.la, at: rt.legs && rt.legs[0] ? rt.legs[0].distance / 1000 || (rt.legs[0].steps || []).reduce((x, y) => x + (y.distance || 0), 0) / 1000 : null } : null, turns = turnsOf(rt);
+  useRoute(to, from, rt.geometry.coordinates, rt.distance / 1000, rt.duration, 0, { via: v, turns });
+  store.set('ps-trip', { to, from, c: S.route.line.L.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]), km: S.route.km, s: rt.duration, at: Date.now(), via: v, turns });
   if (S.ev) settle(hubsToMeasure, () => { if (S.panel === 'charge' && trip()) openCharge(true) });
   if (!quiet) { store.set('ps-dests', [to].concat(store.get('ps-dests', []).filter(x => km([x.lo, x.la], [to.lo, to.la]) > 0.2)).slice(0, 5)); count('route'); S.follow = false; const xs = S.route.line.L.map(p => p[0]), ys = S.route.line.L.map(p => p[1]); try { map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 40, duration: 900 }) } catch (e) {} }
 }
-function endRoute(why) { S.route = null; store.set('ps-trip', null); refreshStops(); drawRoute(); if (why) toast(why) }
+function endRoute(why) { S.route = null; stopJourney(); store.set('ps-trip', null); refreshStops(); drawRoute(); if (why) toast(why) }
 // with a route on, only the places along it that are still ahead count
 function onWay(t) { const R = trip(); if (!R) return true; const o = R.near.get(t.id); return !!o && o.along > R.here - 0.1 && extraMin(t) <= S.extra }
 // extra minutes for leaving the route and coming back: worked out on real roads when we have it, otherwise estimated from the distance
@@ -459,7 +467,7 @@ function routeRows(filter) {
   const R = S.route, rows = [];
   for (const [id, o] of R.near) {
     if (o.along < R.here - 0.1) continue; const t = S.byId.get(id), ahead = Math.max(0, o.along - R.here); if (!filter(t) || !onWay(t)) continue;
-    rows.push({ t, d: ahead * R.km / R.line.km + o.off * 1.35, r: { min: Math.max(1, Math.round(ahead / R.line.km * R.min + extraMin(t) / 2)), extra: Math.round(extraMin(t)), known: R.extra.has(id) }, off: o.off });
+    rows.push({ t, d: ahead * R.km / R.line.km + o.off * 1.35, r: { min: Math.max(1, Math.round(ahead / R.line.km * R.min + extraMin(t) / 2)), extra: Math.round(extraMin(t)), known: R.extra.has(id) }, off: o.off, ahead: ahead * R.km / R.line.km, inMin: ahead / R.line.km * R.min });
   }
   return rows.sort(byDist);
 }
@@ -497,12 +505,14 @@ const hubsToMeasure = () => { const R = S.route; return [...R.near].filter(([id,
 function routeBar() {
   const R = trip(); if (S.walk) return '';
   if (!R) return '<button class="btn" id="rtOpen" style="width:100%">🏁 Going somewhere? Show only stops on my way</button>';
-  const left = Math.max(0, 1 - R.here / R.line.km);
-  return `<div class="card" style="gap:8px"><div><b>🏁 On your way to ${esc(R.to.n)}</b><br><span class="fine">${distTxt(R.km * left)} · about ${Math.max(1, Math.round(R.min * left))} min to go, not counting traffic</span></div>
+  return `<div class="card" style="gap:8px"><div><b>🏁 ${S.journey ? 'On your way' : 'Your route'} to ${esc(R.to.n)}</b><br><span class="fine">${leftTxt()}, not counting traffic</span></div>${viaBar()}
+    ${S.journey ? '<button class="btn primary" id="rtBack" style="width:100%;justify-content:center">🧭 Back to the journey</button>' : '<button class="btn primary" id="rtStart" style="width:100%;justify-content:center;padding:14px;font-size:16px">▶ Start journey</button>'}
     <div class="chips">${[3, 5, 10].map(m => `<button class="chip" data-extra="${m}" aria-pressed="${S.extra === m}">Up to ${m} min extra</button>`).join('')}</div>
     <div class="row"><button class="btn" id="rtOpen">Change</button><button class="btn" id="rtEnd">End route</button></div></div>`;
 }
 function wireBar(again) {
+  if ($('rtStart')) $('rtStart').onclick = startJourney; if ($('rtBack')) $('rtBack').onclick = openJourney;
+  if ($('viaOff')) $('viaOff').onclick = () => dropVia();
   if ($('rtOpen')) $('rtOpen').onclick = () => openRoute(again); if ($('rtEnd')) $('rtEnd').onclick = () => { endRoute('Route ended. Showing the closest places again'); again() };
   body.querySelectorAll('[data-extra]').forEach(b => b.onclick = () => { S.extra = +b.dataset.extra; store.set('ps-extra', S.extra); refreshStops(); again() });
 }
@@ -530,13 +540,114 @@ const placeBtn = (o, i) => `<button class="item" data-pl="${i}"><span class="dot
 let offSince = 0;
 function followRoute(c) {
   const R = trip(); if (!R || S.demo) return;
-  if (km(c, [R.to.lo, R.to.la]) < 0.25) { endRoute(`You’re at ${R.to.n}. Route ended`); if (S.panel === 'now') openNow(); else if (S.panel === 'charge') openCharge(); return }
-  const o = R.line.locate(c);
-  if (o && o.off < 0.5) { R.here = o.along; offSince = 0; return }
+  if (R.via && !R.redo && km(c, [R.via.lo, R.via.la]) < 0.12 && S.speed < 4) { const n = R.via.n; R.via = null; const v = store.get('ps-trip', null); if (v) store.set('ps-trip', { ...v, via: null }); if (S.journey) { say(`You're at ${n}. When you set off, I'll carry on to ${R.to.n}.`, true); if (S.panel === 'journey') openJourney() } }
+  if (R.via && R.via.at != null && R.here * R.km / R.line.km > R.via.at + 0.4) { const n = R.via.n; R.via = null; const v = store.get('ps-trip', null); if (v) store.set('ps-trip', { ...v, via: null }); if (S.journey) { say(`You've gone past ${n}, so I'm carrying on to ${R.to.n}.`, true); if (S.panel === 'journey') openJourney() } }
+  if (S.journey ? !R.via && (km(c, [R.to.lo, R.to.la]) < 0.06 || R.line.km - R.here < 0.05) : km(c, [R.to.lo, R.to.la]) < 0.25) {
+    if (S.journey) { say(`You have arrived at ${R.to.n}.`, true); body.innerHTML = ''; setPanel(null) } endRoute(`You’re at ${R.to.n}. Route ended`); if (S.panel === 'now') openNow(); else if (S.panel === 'charge') openCharge(); return }
+  const o = R.line.locate(c, R.here), J = S.journey;
+  if (o && o.off < (J ? 0.07 : 0.5)) { R.here = o.along; offSince = 0; return }
   offSince = offSince || Date.now();
-  if (Date.now() - offSince > 30000 && Date.now() - R.at > 120000 && !R.redo && navigator.onLine) { R.redo = true; planRoute(R.to, true).then(() => { offSince = 0 }).catch(() => { R.at = Date.now(); R.redo = false }) }
+  if (J && S.speed < 1.5) return; // parked or in a queue
+  if (Date.now() - offSince > (J ? 6000 : 30000) && Date.now() - R.at > (J ? 15000 : 120000) && !R.redo && navigator.onLine) {
+    R.redo = true; if (J) say('Finding a new way.', true);
+    planRoute(R.to, true, R.via).then(() => { offSince = 0; if (S.panel === 'journey') openJourney() }).catch(() => { R.at = Date.now(); R.redo = false });
+  }
 }
-function restoreRoute() { const v = store.get('ps-trip', null); if (!v || Date.now() - v.at > 6 * 3600e3) return; try { useRoute(v.to, v.from, v.c, v.km, v.s, v.at) } catch (e) { S.route = null } }
+// ---------- ▶ the journey itself: spoken turns to where YOU are going, and each good stop is offered before you reach it. You choose.
+const leftMin = () => { const R = S.route; return Math.max(1, Math.round(R.min * Math.max(0, 1 - R.here / R.line.km))) };
+const hrs = m => m < 60 ? m + ' min' : Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + m % 60 + ' min' : '');
+function leftTxt() { const R = S.route, m = leftMin(); return `${distTxt(R.km * Math.max(0, 1 - R.here / R.line.km))} · about ${hrs(m)} to go · arrive ${new Date(Date.now() + m * 60000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` }
+function viaBar() { const R = S.route; return R.via ? `<div class="row" style="align-items:center;flex-wrap:nowrap"><span style="flex:1;min-width:0">📍 Stopping first at <b>${esc(R.via.n)}</b></span><button class="btn" id="viaOff">Remove</button></div>` : '' }
+const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
+function turnsOf(rt) {
+  const out = []; let at = 0; const legs = rt.legs || [];
+  legs.forEach((leg, li) => (leg.steps || []).forEach(st => {
+    const m = st.maneuver || {}, mod = m.modifier || '', ref = (st.ref || '').split(/[;,]/)[0].trim(), road = /^M\d|\(M\)/.test(ref) ? 'the ' + ref : st.name || (ref ? 'the ' + ref : ''), on = road ? ' onto ' + road : '', side = /left/.test(mod) ? 'left' : /right/.test(mod) ? 'right' : '';
+    const to = (st.destinations || '').replace(/^[^:]*: /, '').split(',')[0].trim(), towards = to ? ' towards ' + to : on; let w = '', ar = side === 'left' ? '↰' : side === 'right' ? '↱' : '↑';
+    switch (m.type) {
+      case 'arrive': w = li === legs.length - 1 ? 'arrive' : ''; ar = '🏁'; break;
+      case 'roundabout': case 'rotary': w = `at the roundabout, take the ${ORD[m.exit] || 'signed'} exit${on}`; ar = '⟳'; break;
+      case 'on ramp': w = `take the slip road${side ? ' on the ' + side : ''}${towards}`; break;
+      case 'off ramp': w = `take the exit${side ? ' on the ' + side : ''}${towards}`; break;
+      case 'fork': w = side ? `keep ${side}${towards}` : ''; break;
+      case 'merge': w = road ? `join ${road}` : ''; ar = '↑'; break;
+      case 'turn': case 'end of road': case 'continue': case 'roundabout turn':
+        if (mod === 'uturn') { w = 'make a U-turn when it is safe'; ar = '↶' } else if (side) w = `${/slight/.test(mod) ? 'bear' : /sharp/.test(mod) ? 'turn sharp' : 'turn'} ${side}${on}`; break;
+    }
+    if (w) out.push({ at, w, ar }); at += (st.distance || 0) / 1000;
+  }));
+  return out;
+}
+const nice = d => { if (!S.imp) return distSpoken(d); const y = d * 1093.6; return y < 700 ? Math.max(50, Math.round(y / 50) * 50) + ' yards' : (q => q === 0.5 ? 'half a mile' : q === 0.75 ? 'three quarters of a mile' : q === 1 ? '1 mile' : distSpoken(d))(Math.round(d * 0.621371 * 4) / 4) };
+const cap = x => x.charAt(0).toUpperCase() + x.slice(1);
+function nextTurn() { // turns are measured in road distance; the line can be a touch shorter
+  const R = S.route, f = R.km / R.line.km, here = R.here * f, i = R.turns.findIndex(t => t.at > here - 0.015 && !t.done); return i < 0 ? null : { t: R.turns[i], d: Math.max(0, R.turns[i].at - here), then: R.turns[i + 1] };
+}
+const turnWords = t => t.w === 'arrive' ? 'you will arrive at ' + S.route.to.n : t.w;
+function guide() {
+  const n = nextTurn(), el = $('turn'); if (!n) { el.hidden = true; return }
+  const { t, d } = n, m = d * 1000, v = S.speed;
+  el.hidden = false; $('tuAr').textContent = t.ar; $('tuD').textContent = distTxt(d); $('tuW').textContent = cap(t.w === 'arrive' ? S.route.to.n : t.w);
+  const near = Math.max(v * 9, 45), far = Math.max(v * 28, 250), then = n.then && n.then.at - t.at < 0.12 && n.then.w !== 'arrive' ? ', then ' + n.then.w : '';
+  if (m <= near) { if (!t.s2) { t.s2 = t.s1 = t.s0 = true; if (t.w !== 'arrive') { say(cap(t.w) + then + '.', true); S.turnSaid = Date.now() } } if (m < 12) t.done = true }
+  else if (m <= far) { if (!t.s1) { t.s1 = t.s0 = true; say(`In ${nice(d)}, ${turnWords(t)}${then}.`, true); S.turnSaid = Date.now() } }
+  else if (v > 20 && m <= 1700 && m > 1300 && !t.s0) { t.s0 = true; say(`In 1 mile, ${turnWords(t)}.`, true); S.turnSaid = Date.now() }
+}
+// offer a stop about one to six minutes before you get to it, never on top of a turn
+S.tell = store.get('ps-tell', 'charge');
+const tells = () => S.ev ? S.tell : 'toilet';
+function offerStops() {
+  const R = S.route, now = Date.now(); if (S.alert || R.via || R.busy || now - (S.lastOffer || 0) < 45000 || now - (S.turnSaid || 0) < 5000) return;
+  const n = nextTurn(); if (n && S.speed > 1 && n.d * 1000 / S.speed < 28) return;
+  const soon = f => routeRows(f).filter(o => !S.alerted.has(o.t.id) && !needsApp(o.t) && o.inMin >= 1 && o.inMin <= 6 && o.ahead > 0.5); let list = [];
+  if (tells() !== 'toilet') list = soon(chargeOk);
+  if (!list.length && tells() !== 'charge' && now - (S.lastLoo || 0) > 8 * 60000) { list = soon(t => !t.ev && toiletOk(t) && CAT[t.c].ps >= 3); if (list.length) { list.sort((a, b) => score(b.t) - score(a.t) || a.d - b.d) } }
+  if (!list.length) return;
+  if (!list[0].r.known && (R.fails || 0) < 3) { measure(list); return } // the true extra minutes first
+  if (!list[0].t.ev) S.lastLoo = now; S.lastOffer = now; S.alerted.set(list[0].t.id, now); found = list.slice(0, 5); foundAt = now; tellFound(); chime();
+}
+function showOffer(o) {
+  S.alert = { t: o.t, offer: o }; $('alArrow').textContent = o.t.ev ? '⚡' : '🚻'; drawOffer();
+  if (!S.alert) return; $('alGo').textContent = 'Stop here'; $('alSkip').textContent = 'Carry on'; $('alGo').removeAttribute('href'); $('alGo').setAttribute('role', 'button'); $('alert').hidden = false; $('strip').hidden = true; setSel(o.t);
+}
+function drawOffer() {
+  const R = S.route, t = S.alert.t, o = R.near.get(t.id), d = o ? (o.along - R.here) * R.km / R.line.km : 0; if (!o || d < 0.05) { dismissAlert(); return }
+  $('alBig').textContent = `${distTxt(d)}: ${t.n}`; const x = Math.round(extraMin(t)); $('alSmall').textContent = `${t.ev ? chargers(t) + `, up to ${t.ev.kw} kW` : CAT[t.c].park} · ${x < 1 ? 'right on your way' : '+' + x + ' min extra'}`;
+}
+function journeyTick() { if (!trip()) return; guide(); if (S.alert && S.alert.offer) drawOffer(); offerStops(); if ($('jLeft')) $('jLeft').textContent = leftTxt() }
+async function addVia(t) {
+  const R = S.route; if (!R) return; const J = S.journey; count('nav'); rememberVisit(t); if (S.alert) dismissAlert(); found = [];
+  R.redo = true; // no other re-route meanwhile
+  try { await planRoute(R.to, true, t); offSince = 0; if (J) { say(`Okay. ${t.n} first, then on to ${R.to.n}.`, true); openJourney() } else { toast('Stop added. Tap Start journey when you are ready'); if (S.panel === 'charge') openCharge(); else openNow() } }
+  catch (e) { R.redo = false; if (J) say("I couldn't add that stop. Check your signal.", true); else toast('Could not add that stop. Check your signal and try again') }
+}
+async function dropVia() {
+  const R = S.route; if (!R || !R.via) return; R.redo = true;
+  try { await planRoute(R.to, true); if (S.journey) { say(`Okay. Straight on to ${R.to.n}.`, true); openJourney() } else if (S.panel === 'charge') openCharge(); else openNow() } catch (e) { R.redo = false; toast('Could not change the route. Check your signal and try again') }
+}
+async function startJourney() {
+  const R = trip(); if (!R || S.journey) return; unlockAudio(); if (S.demo) stopDemo(true); if (!S.pos) { toast('Still finding where you are'); return }
+  S.journey = S.drive = true; document.body.classList.add('journey'); $('aDrive').setAttribute('aria-pressed', true); keepAwake(); hideSuggest(); S.follow = true; S.lastOffer = Date.now() - 30000; if (S.alert) dismissAlert(); found = []; count('journey');
+  if (SR && !hearing) setHear(true);
+  const o = R.line.locate(S.pos, R.here); // set off from somewhere else, or the route is an old one: work it out again from here
+  if (!o || o.off > 0.15 || !R.turns.length) { try { await planRoute(R.to, true, R.via) } catch (e) { toast('No signal, so I am using the route from before') } }
+  if (!S.journey || !S.route) return; S.route.turns.forEach(t => { t.s0 = t.s1 = t.s2 = t.done = false });
+  openJourney(); map.easeTo({ center: S.pos, zoom: 15.5 }); const n = nextTurn();
+  say(`Starting the journey to ${S.route.to.n}. ${distSpoken(S.route.km)}, about ${leftMin()} minutes without traffic. ${n && n.t.w !== 'arrive' ? cap(`in ${nice(n.d)}, ${n.t.w}. `) : ''}I'll tell you about ${tells() === 'both' ? 'chargers and toilets' : tells() === 'charge' ? 'chargers' : 'toilets'} on the way.`, true); S.turnSaid = Date.now() + 8000;
+  if (n) n.t.s1 = n.d < 0.4; guide();
+}
+function stopJourney() { if (!S.journey) return; S.journey = false; document.body.classList.remove('journey'); $('turn').hidden = true; if (S.alert) dismissAlert(); if (S.drive) { S.drive = false; $('aDrive').setAttribute('aria-pressed', false); map.easeTo({ bearing: 0 }) } if (S.panel === 'journey') { body.innerHTML = ''; setPanel(null) } }
+function openJourney() {
+  const R = trip(); if (!R) return openNow(); setPanel('journey');
+  const g = `https://www.google.com/maps/dir/?api=1&destination=${R.to.la},${R.to.lo}${R.via ? `&waypoints=${R.via.la},${R.via.lo}` : ''}&travelmode=driving`;
+  body.innerHTML = `<div class="card" style="gap:8px"><div><b>🏁 To ${esc(R.to.n)}</b><br><span class="fine" id="jLeft">${leftTxt()}</span></div>${viaBar()}
+    ${S.ev ? `<div class="chips">${[['charge', '⚡ Chargers'], ['toilet', '🚻 Toilets'], ['both', 'Both']].map(([k, l]) => `<button class="chip" data-tell="${k}" aria-pressed="${S.tell === k}">${l}</button>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn" id="jEnd">End journey</button><a class="btn" href="${g}" target="_blank" rel="noopener">Google Maps ↗</a></div>
+    <p class="fine">Keep PitStop on the screen: it can’t speak behind another app.${SR ? ' Say “yes” to stop at a place it offers, or “carry on”.' : ''}</p></div>`;
+  $('jEnd').onclick = () => endRoute('Journey ended'); if ($('viaOff')) $('viaOff').onclick = dropVia;
+  body.querySelectorAll('[data-tell]').forEach(b => b.onclick = () => { S.tell = b.dataset.tell; store.set('ps-tell', S.tell); S.lastOffer = 0; openJourney() });
+}
+function restoreRoute() { const v = store.get('ps-trip', null); if (!v || Date.now() - v.at > 6 * 3600e3) return; try { useRoute(v.to, v.from, v.c, v.km, v.s, v.at, { via: v.via || null, turns: v.turns || [] }) } catch (e) { S.route = null } }
 function openRouteNow() {
   const all = () => thin(routeRows(toiletOk), 5, 6); const L = all(), rows = L.next.concat(L.later);
   body.innerHTML = head('Toilets on your way') + routeBar() + (rows.length ? '<div class="list" id="nowList"></div>' + (L.later.length ? '<p class="fine"><b>Further along</b></p><div class="list" id="laterList"></div>' : '') : `<p class="fine">Nothing on your way matches within ${S.extra} extra minutes. Try allowing more, or removing a filter.</p>`);
@@ -579,6 +690,7 @@ function openStop(t, center) {
       ${t.rep ? `<dt>Drivers say</dt><dd>${esc(t.rep.note)} <span class="fine">(${t.rep.yes > 1 ? t.rep.yes + ' drivers' : esc(t.rep.by)}, ${esc(t.rep.date)})</span></dd>` : ''}
       <dt>Source</dt><dd class="fine">${esc(t.s)}</dd>
     </dl>
+    ${trip() && trip().near.has(t.id) ? '<button class="btn primary" id="addVia" style="justify-content:center">＋ Stop here on the way</button>' : ''}
     <div class="row">${[navPref()].concat(navApps().filter(a => a !== navPref())).map((a, i) => `<a class="btn${i ? '' : ' primary'}" data-nav href="${navUrlFor(a, t)}" target="_blank" rel="noopener">${NAVS[a]} ↗</a>`).join('')}</div>
     <div class="row"><button class="btn" id="favBtn" aria-pressed="${!!favs[t.sid]}">${favs[t.sid] ? '★ Saved' : '☆ Save'}</button><button class="btn" id="shareBtn">📤 Share</button></div>
     <div class="checkbox"><b>Been here? Is there a toilet you can use?</b>${checkButtons(t)}</div>
@@ -588,6 +700,7 @@ function openStop(t, center) {
   body.querySelectorAll('[data-nav]').forEach(a => a.addEventListener('click', () => { count('nav'); rememberVisit(t) }));
   $('favBtn').onclick = () => { if (favs[t.sid]) delete favs[t.sid]; else { favs[t.sid] = 1; count('fav') } store.set('ps-favs', favs); toast(favs[t.sid] ? 'Saved. It will show first in Need a loo when you are nearby' : 'Removed from saved stops'); openStop(t, false) };
   $('shareBtn').onclick = () => shareStop(t);
+  if ($('addVia')) $('addVia').onclick = () => addVia(t);
   if ($('onlyTes')) $('onlyTes').onclick = () => {
     fb[t.sid] = { ...(fb[t.sid] || {}), to: 1 }; store.set('ps-feedback', fb); refreshStops();
     sendReport({ type: 'feedback', text: `TESLA ONLY: ${t.n} (${t.sid})` }); toast('Thanks. Marked Teslas only, and it won’t be suggested to you again'); openStop(t, false);
@@ -630,7 +743,8 @@ function openCharge(again) {
   if (rows.length) {
     const top = rows[0], e = top.t.ev;
     $('chBest').innerHTML = `<div class="best"><div><span class="fine">${R ? (rows.some(o => o.d < top.d) ? '⚡ First on your way without the Tesla app' : '⚡ First on your way') : rows.some(o => o.d < top.d) ? '⚡ Closest you can use without the Tesla app' : '⚡ Closest to you'}</span><br><b>${esc(top.t.n)}</b><br><span class="fine">${distTxt(top.d)} · ${top.r ? top.r.min + ' min · ' + (top.r.extra < 1 ? 'right on your way' : (top.r.known ? '+' : 'about +') + top.r.extra + ' min extra') : minsTxt(top.d)} · ${chargers(top.t)} · up to ${e.kw} kW${teslaOf(top.t) ? ' · ' + TESLA[teslaOf(top.t)] : ''} · toilet ${({ yes: 'confirmed', likely: 'likely', unknown: 'unknown' })[evToilet(top.t)]}</span></div><a class="btn primary navbig" id="chGo" href="${navUrl(top.t)}" target="_blank" rel="noopener">Navigate ↗</a></div>`;
-    $('chGo').addEventListener('click', () => { count('nav'); rememberVisit(top.t) });
+    if (R) $('chGo').textContent = 'Add stop';
+    $('chGo').addEventListener('click', e => { if (R) { e.preventDefault(); addVia(top.t); return } count('nav'); rememberVisit(top.t) });
     S.sel = top.t; setSel(top.t); if (!R) { S.follow = false; map.easeTo({ center: [top.t.lo, top.t.la], zoom: 13 }) }
   }
   if (mcd.length) fillList($('chMcd'), mcd);
@@ -714,7 +828,7 @@ $('aFilt').onclick = () => S.panel === 'filt' ? (body.innerHTML = '', setPanel(n
 // ---------- driver reports: queued on the phone, sent to the Pit Stop Google Form (see config.js)
 const checked = store.get('ps-checked', {});
 let dev = store.get('ps-dev', null); if (!dev) { dev = Math.random().toString(36).slice(2, 10); store.set('ps-dev', dev) }
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 function formCfg() { const f = window.PITSTOP_CONFIG && window.PITSTOP_CONFIG.reportForm; return f && f.action && f.field ? f : null }
 function sendReport(o) { const box = store.get('ps-outbox', []); box.push({ ...o, dev, v: APP_VERSION, ts: new Date().toISOString() }); store.set('ps-outbox', box); flushOutbox() }
 let flushing = false;
@@ -885,16 +999,24 @@ const WANTS = [
 ];
 function tellFound() {
   const o = found[0]; if (!o) { say("That's all I can find nearby.", true); return }
-  const t = o.t; openStop(t, true);
+  const t = o.t; if (S.journey && o.r) showOffer(o); else openStop(t, true);
   const r = S.heading != null && S.speed > 2 ? rel(t) : null;
   const where = !r ? '' : r.a < -0.05 ? ', behind you' : Math.abs(r.s) < 0.1 ? ', ahead' : r.s > 0 ? ', to your right' : ', to your left';
   const st = openState(t);
-  say(`${t.n}, ${distSpoken(o.d)} ${o.r ? 'away on your route, ' + (o.r.extra < 1 ? 'right on your way' : `about ${o.r.extra} extra minute${o.r.extra === 1 ? '' : 's'}`) : 'away' + where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` + (needsApp(t) ? 'It is a Tesla site, so you need the Tesla app. ' : '') : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev ? '' : 'I don\'t know its hours. '}Say take me there, or next one.`, true);
+  say(`${t.n}, ${distSpoken(S.journey && o.r ? Math.max(o.ahead, 0.1) : o.d)} ${o.r ? (S.journey ? 'ahead, ' : 'away on your route, ') + (o.r.extra < 1 ? 'right on your way' : `about ${o.r.extra} extra minute${o.r.extra === 1 ? '' : 's'}`) : 'away' + where}. ${t.ev ? chargers(t) + `, up to ${t.ev.kw} kilowatts. ` + (needsApp(t) ? 'It is a Tesla site, so you need the Tesla app. ' : '') : ''}${st && st.open ? 'Open now. ' : st ? '' : t.ev ? '' : 'I don\'t know its hours. '}${S.journey && o.r ? 'Say yes to stop there, or carry on' : trip() && o.r ? 'Say stop there to add it, or next one' : 'Say take me there, or next one'}.`, true);
 }
 function heard(raw) {
   let q = ' ' + raw.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ') + ' ';
   const woke = / (pit ?stop|pitstop|pit stops) /.test(q); q = q.replace(/ (pit ?stop|pit stops) /, ' ');
-  const following = found.length && Date.now() - foundAt < 60000;
+  const following = found.length && Date.now() - foundAt < 60000, only = q.trim(), R1 = trip();
+  if (R1 && !S.journey && (woke || Date.now() - (S.askStart || 0) < 60000) && (/ (start|begin)( the| my| our)? (journey|trip|route|drive|driving) |let'?s go/.test(q) || /^(start|yes|go)$/.test(only))) { S.askStart = 0; startJourney(); return true }
+  if (R1 && following && found[0].r) {
+    if (/^(yes|yeah|yep|okay|ok|sure)( please)?( (let's )?(stop|go) (there|here))?$/.test(only) || / (stop (there|here|at that)|take me|go there|add it|add that) /.test(q)) { addVia(found[0].t); return true }
+    if (S.journey && (/^(no|nope|no thanks|no thank you)$/.test(only) || / (carry on|keep going|not now|skip) /.test(q))) { found = []; if (S.alert) dismissAlert(); say('Okay, carrying on.', true); return true }
+  }
+  if (woke && R1 && R1.via && / (carry on|skip|remove|don't stop|no stop) /.test(q)) { dropVia(); return true }
+  if (woke && S.journey && / (how far|how long|what time|arrive|eta) /.test(q)) { say(`${distSpoken(R1.km * Math.max(0, 1 - R1.here / R1.line.km))} to go, about ${leftMin()} minutes without traffic.`, true); return true }
+  if (woke && S.journey && / (next turn|which way|directions|where now|repeat|again) /.test(q)) { const n = nextTurn(); say(n ? `In ${nice(n.d)}, ${turnWords(n.t)}.` : 'Carry on along this road.', true); return true }
   if (following && /take me|navigate|let'?s go|directions/.test(q)) { const t = found[0].t; count('nav'); rememberVisit(t); say('Opening directions.', true); setTimeout(() => { location.href = navUrl(t) }, 900); return true }
   if (following && /next|another|different/.test(q)) { found.shift(); foundAt = Date.now(); tellFound(); return true }
   if (!woke) return false;
@@ -918,9 +1040,10 @@ async function sayRoute(q) {
   if (!q.trim()) return; if (!S.pos) { say('Still finding where you are.', true); return }
   try {
     const L = await findPlace(q); if (!L.length) { say(`I couldn't find ${q}. Try the postcode, or add the town.`, true); return }
-    const p = L[0]; await planRoute(p); openNow();
+    const p = L[0]; await planRoute(p, S.journey); if (!S.journey) openNow();
+    if (S.journey) { say(`Changing to ${p.n}.`, true); openJourney(); return }
     const n = routeRows(toiletOk).length, c = S.ev ? routeRows(chargeOk).length : 0;
-    say(`Going to ${p.n}${p.a ? ', ' + p.a.split(', ')[0] : ''}. ${distSpoken(S.route.km)}, about ${Math.round(S.route.min)} minutes without traffic. ${n ? 'I will only show stops on your way.' : 'I found no toilets on your way.'}${S.ev ? (c ? '' : ' There are no charging hubs on your way.') : ''} Wrong place? Say Pit Stop, end route.`, true);
+    say(`Going to ${p.n}${p.a ? ', ' + p.a.split(', ')[0] : ''}. ${distSpoken(S.route.km)}, about ${Math.round(S.route.min)} minutes without traffic. ${n ? 'Say start, when you are ready.' : 'I found no toilets on your way.'}${S.ev ? (c ? '' : ' There are no charging hubs on your way.') : ''} If that is the wrong place, say Pit Stop, end route.`, true); S.askStart = Date.now() + 8000;
   } catch (e) { say("I couldn't work out the route. Check your signal and try again.", true) }
 }
 function listen() {
@@ -950,6 +1073,7 @@ applyMode(false);
 
 // ---------- drive mode toggle
 $('aDrive').onclick = () => {
+  if (S.journey) { stopJourney(); toast('Journey stopped. Your route is still here: tap Need a loo or Charge to start it again'); return }
   S.drive = !S.drive; $('aDrive').setAttribute('aria-pressed', S.drive);
   if (S.drive) {
     unlockAudio(); keepAwake(); S.follow = true; S.lastAlert = 0; if (!S.demo) count('drive'); hideSuggest();
@@ -1000,7 +1124,7 @@ Promise.all([fetch('data/stops.json').then(r => r.json()), fetch('data/demo-rout
   S.T = t.map((x, i) => (x.n = unent(x.n), x.a = unent(x.a), x.hs = x.h && window.PSHours ? PSHours.parse(x.h) : null, x.id = i, x.sid = x.c + ':' + x.la.toFixed(4) + ',' + x.lo.toFixed(4), x)); S.byId = new Map(S.T.map(x => [x.id, x])); S.routes = routes;
   for (const r of reports) { const hit = S.T.filter(x => x.n === r.name && (!r.near || km([x.lo, x.la], [r.near[1], r.near[0]]) < 0.3)); hit.forEach(x => x.rep = r) }
   restoreRoute(); refreshStops(); layoutFab(); flushOutbox(); count('open'); dailyCheckin();
-  const launched = handleLaunch();
+  const launched = handleLaunch(); if (!launched && trip()) setTimeout(() => { if (!S.panel) openNow() }, 700);
   const pv = store.get('ps-visit', null), pt = visitStop(pv); if (pt && pv.arr && !checked[pt.sid] && Date.now() - pv.arr > 120000) setTimeout(() => askVisit(pt), 2500);
   if (!launched && /[?&]from=/.test(location.search) && !store.get('ps-welcomed', false)) { store.set('ps-welcomed', true); setTimeout(openWelcome, 900) }
 }).catch(() => toast('Could not load the stops. Check your connection and reopen the app.'));
